@@ -5,11 +5,13 @@ records = require "lib.records"
 new = (opts) ->
   zone = opts.zone or "y"
   ttl = opts.ttl or 300
+  zone_pattern = "%." .. zone .. "$"
   defaults = opts.defaults or {}
   r = {}
   r.zone = zone
   cache = (key, value) => opts.store\put(key, value) if opts.store and value
   extract = (value, wanted, now) ->
+    return {} unless value
     found = {}
     if value.kind == "rrset"
       for record in *value.records or {}
@@ -32,10 +34,10 @@ new = (opts) ->
     query, err = dns.parse_query data
     return cb nil, err if err or not query or not query.questions[1] or query.questions[1].class ~= 1
     question = query.questions[1]
-    return cb nil, "dns: zone invalide" unless question.name == @zone or question.name\match("\\." .. string.gsub(zone, "([^%w])", "%%%1") .. "$")
+    return cb nil, "dns: zone invalide" unless question.name == @zone or question.name\match(zone_pattern)
     name = question.name
     key = records.key name
-    value = opts.store\get key if opts.store
+    value = opts.store.get(key) if opts.store
     if value
       response, rcode = resolve value, query, os.time!
       return cb response, rcode
@@ -51,11 +53,16 @@ new = (opts) ->
     query, err = dns.parse_query data
     return nil, err if err or not query or not query.questions[1] or query.questions[1].class ~= 1
     question = query.questions[1]
-    return nil, 3 unless question.name\match("\\." .. string.gsub(zone, "([^%w])", "%%%1") .. "$")
-    value = opts.store\get records.key(question.name) if opts.store
-    return nil, 3 unless value
-    response, rcode = resolve value, query, os.time!
-    response, rcode
+    return nil, 3 unless question.name\match(zone_pattern)
+    value = nil
+    if opts.store
+      value = opts.store.get(records.key(question.name))
+    if not value
+      return nil, 3
+    found = extract value, question.type, os.time!
+    if #found == 0
+      return dns.build_response(query, {}, 0), 0
+    return dns.build_response(query, found, 0), 0
   r
 
 { :new }

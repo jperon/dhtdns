@@ -1,6 +1,8 @@
 toml = require "lib.toml"
 crypto = require "lib.crypto"
-transport = require "lib.transport"
+
+valid_peer = (peer) ->
+  return string.match(tostring(peer or ""), "^%[[^%]]+]:%d+$") ~= nil
 
 defaults = ->
   node = { name: nil, state_dir: "/var/lib/dhtdns", id_file: "/var/lib/dhtdns/node.id", if_name: "tun0", listen: "::", port: 5354 }
@@ -26,8 +28,8 @@ load = (path) ->
   assert file, "config: impossible d'ouvrir " .. tostring(path) .. ": " .. tostring(err)
   text = file\read "*a"
   file\close!
-  parsed, parse_err = toml.parse text
-  assert parsed, "config: " .. tostring(parse_err)
+  parse_ok, parsed = pcall toml, text
+  assert parse_ok, "config: " .. tostring(parsed)
   base = defaults!
   node = base.node
   for k, v in pairs parsed.node or {}
@@ -51,7 +53,7 @@ load = (path) ->
     assert type(service.name) == "string" and service.name ~= "", "config: service.name est requis"
     assert type(service.port) == "number" and service.port == math.floor(service.port) and service.port > 0 and service.port < 65536, "config: service.port invalide"
   for peer in *peers
-    assert transport.parse_addr(peer), "config: adresse peer invalide: " .. tostring(peer)
+    assert valid_peer(peer), "config: adresse peer invalide: " .. tostring(peer)
   psk_text = group.psk
   if not psk_text and group.psk_file
     pfile, perr = io.open group.psk_file, "rb"
