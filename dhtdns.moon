@@ -107,8 +107,14 @@ resolve = ->
   cfg = config.load config_path
   loop = transport.new_loop!
   id = crypto.hex_encode crypto.random_bytes 20
-  node = dht.new loop: loop, session: wire.new_session(cfg.psk_bin), id: id,
-    bind_ip: cfg.node.listen, bind_port: 0, verbose: verbose
+  node = dht.new {
+    loop: loop
+    session: wire.new_session cfg.psk_bin
+    id: id
+    bind_ip: cfg.node.listen
+    bind_port: 0
+    verbose: verbose
+  }
   done = false
   finish = ->
     unless done
@@ -145,13 +151,21 @@ main = ->
   ensure_parent cfg.node.state_dir .. "/store.json"
   store_obj = store.new cfg.node.state_dir .. "/store.json"
   loop = transport.new_loop!
-  node = dht.new loop: loop, session: wire.new_session(cfg.psk_bin), id: id,
-    bind_ip: cfg.node.listen, bind_port: cfg.node.port, verbose: verbose
+  node = dht.new {
+    loop: loop
+    session: wire.new_session cfg.psk_bin
+    id: id
+    bind_ip: cfg.node.listen
+    bind_port: cfg.node.port
+    verbose: verbose
+  }
   publish node, store_obj, cfg, id
   r = resolver.new dht: node, store: store_obj, zone: cfg.dns.zone, ttl: cfg.dns.ttl
+  dns_handle = nil
   dns_handle = loop\add_udp cfg.dns.listen, cfg.dns.port, (data, src) ->
     r\handle_async data, (response) ->
       loop\sendto dns_handle, response, src if response
+  republish = nil
   republish = =>
     publish node, store_obj, cfg, id
     loop\add_timer cfg.dns.ttl / 2, republish
