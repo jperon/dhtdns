@@ -3,7 +3,7 @@
 let
   cfg = config.services.dhtdns;
   pskPath = "/var/lib/dhtdns/psk";
-  configFile = pkgs.formats.toml { }.generate "dhtdns-config.toml" {
+  configFile = (pkgs.formats.toml { }).generate "dhtdns-config.toml" {
     node = {
       name = cfg.nodeName;
       if_name = cfg.ifName;
@@ -34,7 +34,7 @@ in {
     peers = lib.mkOption { type = lib.types.listOf lib.types.str; default = [ ]; };
     pskFile = lib.mkOption { type = lib.types.str; default = pskPath; };
     zone = lib.mkOption { type = lib.types.str; default = "y"; };
-    ttl = lib.mkOption { type = lib.types.positiveInt; default = 300; };
+    ttl = lib.mkOption { type = lib.types.ints.positive; default = 300; };
     dnsListen = lib.mkOption { type = lib.types.str; default = "::1"; };
     dnsPort = lib.mkOption { type = lib.types.port; default = 8053; };
     services = lib.mkOption {
@@ -109,7 +109,7 @@ in {
         Type = "oneshot";
         RemainAfterExit = true;
         ExecStart = [
-          "${pkgs.systemd}/bin/resolvectl dns ${cfg.ifName} ${cfg.dnsListen}:${cfg.dnsPort}"
+          "${pkgs.systemd}/bin/resolvectl dns ${cfg.ifName} ${cfg.dnsListen}:${toString cfg.dnsPort}"
           "${pkgs.systemd}/bin/resolvectl domain ${cfg.ifName} ~${cfg.zone}"
         ];
         ExecStop = "${pkgs.systemd}/bin/resolvectl revert ${cfg.ifName}";
