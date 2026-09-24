@@ -1,0 +1,66 @@
+toml = require "lib.toml"
+crypto = require "lib.crypto"
+transport = require "lib.transport"
+
+defaults = ->
+  node = { name: nil, state_dir: "/var/lib/dhtdns", id_file: "/var/lib/dhtdns/node.id", if_name: "tun0", listen: "::", port: 5354 }
+  dns = { listen: "127.0.0.1", port: 8053, zone: "y", ttl: 300 }
+  { node: node, group: { peers: {} }, dns: dns }
+
+copy = (value) ->
+  if type(value) == "table"
+    out = {}
+    for k, v in pairs value
+      out[k] = copy v
+    out
+  else value
+
+hex_psk = (text) ->
+  text = string.gsub(tostring(text or ""), "%s", "")
+  return nil unless #text == 64
+  return nil unless string.match(text, "^[0-9a-fA-F]+$")
+  crypto.hex_decode string.lower(text)
+
+load = (path) ->
+  file, err = io.open path, "rb"
+  assert file, "config: impossible d'ouvrir " .. tostring(path) .. ": " .. tostring(err)
+  text = file\read "*a"
+  file\close!
+  parsed, parse_err = toml.parse text
+  assert parsed, "config: " .. tostring(parse_err)
+  base = defaults!
+  node = base.node
+  for k, v in pairs parsed.node or {}
+    node[k] = v
+  group = parsed.group or {}
+  peers = group.peers or {}
+  dns = base.dns
+  for k, v in pairs parsed.dns or {}
+    dns[k] = v
+  if not node.name or node.name == ""
+    process = io.popen "hostname"
+    node.name = process and (process\read "*l") or "dhtdns"
+    process\close! if process
+  host = parsed.host or {}
+  services = parsed.services or {}
+  name = host.name
+  assert type(name) == "string" and name ~= "", "config: host.name est requis"
+  assert type(node.port) == "number" and node.port == math.floor(node.port) and node.port > 0 and node.port < 65536, "config: node.port invalide"
+  assert type(dns.port) == "number" and dns.port == math.floor(dns.port) and dns.port > 0 and dns.port < 65536, "config: dns.port invalide"
+  for service in *services
+    assert type(service.name) == "string" and service.name ~= "", "config: service.name est requis"
+    assert type(service.port) == "number" and service.port == math.floor(service.port) and service.port > 0 and service.port < 65536, "config: service.port invalide"
+  for peer in *peers
+    assert transport.parse_addr(peer), "config: adresse peer invalide: " .. tostring(peer)
+  psk_text = group.psk
+  if not psk_text and group.psk_file
+    pfile, perr = io.open group.psk_file, "rb"
+    assert pfile, "config: impossible d'ouvrir psk_file: " .. tostring(perr)
+    psk_text = pfile\read "*a"
+    pfile\close!
+  psk_bin = hex_psk psk_text
+  assert psk_bin, "config: PSK hexadécimale de 32 octets requise"
+  host_fqdn = name .. "." .. dns.zone
+  { node: node, group: { psk: group.psk, psk_file: group.psk_file, peers: peers }, dns: dns, host: { name: name }, services: services, psk_bin: psk_bin, host_fqdn: host_fqdn }
+
+{ :load, :defaults }
