@@ -30,6 +30,23 @@ describe("records", function()
     assert.are.equal(0, #records.encode_txt {})
     assert.are.equal(7, #records.encode_ptr "a.b.y")
   end)
+  it("fusionne les services méta pour une même origine", function()
+    local values = records.build { host = "peron", zone = "y", address = "200:1:db8::1", origin = string.rep("a", 40), ttl = 300, services = { { name = "_http._tcp", port = 80 }, { name = "_ssh._tcp", port = 22 } } }
+    local meta = values[records.key("_services._dns-sd._udp.y")]
+    local entries = meta.entries
+    local count = 0
+    for _ in pairs(entries) do count = count + 1 end
+    assert.are.equal(2, count)
+  end)
+  it("fusionne deux origines pour le même service", function()
+    local function make(origin)
+      return records.build { host = "host" .. origin, zone = "y", address = "200:1:db8::1", origin = origin, ttl = 300, services = { { name = "_http._tcp", port = 80 } } }[records.key("_http._tcp.y")]
+    end
+    local merged = records.merge_set(make(string.rep("a", 40)), make(string.rep("b", 40)), 0)
+    local count = 0
+    for _ in pairs(merged) do count = count + 1 end
+    assert.are.equal(2, count)
+  end)
   it("fusionne les sets et purge les entrées expirées", function()
     local function set(id, ts, ttl)
       return { entries = { [id] = { ts = ts, ttl = ttl, records = {} } } }

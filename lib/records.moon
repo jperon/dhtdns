@@ -31,18 +31,27 @@ value_rrset = (name, origin, ttl, records) ->
   value["ttl"] = ttl
   value["records"] = records
   value
-value_set = (name, origin, ttl, records) ->
+value_set = (name, origin, ttl, records, entry_id) ->
   entries = {}
   entry = {}
   entry["records"] = records
   entry["ts"] = 0
   entry["ttl"] = ttl
-  entries[origin] = entry
+  entries[entry_id] = entry
   value = {}
   value["kind"] = "set"
   value["name"] = name
   value["entries"] = entries
   value
+
+add_set = (values, value) ->
+  value_key = key value.name
+  current = values[value_key]
+  if current
+    for id, entry in pairs value.entries
+      current.entries[id] = entry
+  else
+    values[value_key] = value
 
 rr = (rtype, rttl, rdata) ->
   item = {}
@@ -65,12 +74,13 @@ build = (opts) ->
     type_name = service.name .. "." .. zone
     target_fqdn = target .. "." .. zone
     ptr_records = { rr(12, ttl, crypto.hex_encode encode_ptr(service_name)) }
-    values[key(type_name)] = value_set(type_name, opts.origin, ttl, ptr_records)
-    values[key(service_name)] = value_rrset(service_name, opts.origin, ttl, { rr(33, ttl, crypto.hex_encode encode_srv(service.port, target_fqdn)) })
+    type_value = value_set(type_name, opts.origin, ttl, ptr_records, opts.origin .. "|" .. instance)
+    add_set values, type_value
     values[key(service_name)] = value_rrset(service_name, opts.origin, ttl, { rr(33, ttl, crypto.hex_encode encode_srv(service.port, target_fqdn)), rr(16, ttl, crypto.hex_encode encode_txt(service.txt)) })
     service_type = service.name .. "." .. zone
     meta_name = "_services._dns-sd._udp." .. zone
-    values[key(meta_name)] = value_set(meta_name, opts.origin, ttl, { rr(12, ttl, crypto.hex_encode encode_ptr(service_type)) })
+    meta_value = value_set(meta_name, opts.origin, ttl, { rr(12, ttl, crypto.hex_encode encode_ptr(service_type)) }, opts.origin .. "|" .. service_type)
+    add_set values, meta_value
   values
 
 merge_set = (old, new, now) ->
