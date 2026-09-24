@@ -193,7 +193,7 @@ new = (opts) ->
     done = false
     finished = false
     timer = nil
-    finish = (value) =>
+    finish = (value) ->
       unless finished
         finished = true
         node.loop\cancel_timer timer if timer
@@ -205,11 +205,12 @@ new = (opts) ->
         candidates[#candidates + 1] = contact
         return true
       false
-    schedule = =>
+    schedule = ->
       return if finished
-      if active >= node.alpha or #candidates == 0
-        unless active > 0
-          finish nil
+      if active >= node.alpha
+        return
+      if #candidates == 0
+        finish nil if active == 0
         return
       contact = table.remove candidates, 1
       unless contact
@@ -233,8 +234,8 @@ new = (opts) ->
         node\find_value contact.addr, key, handler
       else
         node\find_node contact.addr, target, handler
-    schedule!
     timer = node.loop\add_timer 10, => finish nil
+    schedule!
 
   node.put = (key, value, cb) =>
     node.storage[key] = value
@@ -256,7 +257,7 @@ new = (opts) ->
     if node.storage[key] ~= nil
       cb node.storage[key]
       return
-    node\lookup key, true, (value) =>
+    node\lookup key, true, (value) ->
       if value == nil
         cb nil
       else
@@ -305,7 +306,7 @@ new = (opts) ->
     remaining = #peers
     done = false
     watchdog = nil
-    finish = =>
+    finish = ->
       unless done
         done = true
         node.loop\cancel_timer watchdog if watchdog

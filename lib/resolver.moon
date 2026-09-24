@@ -9,7 +9,7 @@ new = (opts) ->
   defaults = opts.defaults or {}
   r = {}
   r.zone = zone
-  cache = (key, value) => opts.store\put(key, value) if opts.store and value
+  cache = (key, value) -> opts.store\put(key, value) if opts.store and value
   extract = (value, wanted, now) ->
     return {} unless value
     found = {}
@@ -42,7 +42,7 @@ new = (opts) ->
       response, rcode = resolve value, query, os.time!
       return cb response, rcode
     return cb nil, 3 unless opts.dht
-    opts.dht\get key, (remote) =>
+    opts.dht\get key, (remote) ->
       if remote
         cache key, remote
         response, rcode = resolve remote, query, os.time!

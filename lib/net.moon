@@ -1,17 +1,7 @@
 ffi = require "ffi"
 
-ffi.cdef [[
-struct in6_addr { unsigned char s6_addr[16]; };
-struct sockaddr_in6 {
-  unsigned short sin6_family;
-  unsigned short sin6_port;
-  unsigned int sin6_flowinfo;
-  unsigned char sin6_addr[16];
-  unsigned int sin6_scope_id;
-};
-int inet_pton(int af, const char *src, void *dst);
-const char *inet_ntop(int af, const void *src, char *dst, unsigned int size);
-]]
+pcall ffi.cdef, [[int inet_pton(int af, const char *src, void *dst);]]
+pcall ffi.cdef, [[const char *inet_ntop(int af, const void *src, char *dst, unsigned int size);]]
 
 format_ipv6 = (hex32) ->
   return nil unless type(hex32) == "string" and #hex32 == 32 and hex32\match "^%x+$"

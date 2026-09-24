@@ -95,7 +95,7 @@ print_type = (value, rtype) ->
           ffi.C.inet_ntop 10, raw, buffer, 64
           print ffi.string buffer
         else
-          print string.hex raw
+          print crypto.hex_encode raw
   return
 
 resolve = ->
