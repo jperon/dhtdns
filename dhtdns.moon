@@ -28,29 +28,33 @@ wanted_type = 28
 types = { A: 1, PTR: 12, TXT: 16, AAAA: 28, SRV: 33 }
 type_names = { ["1"]: "A", ["12"]: "PTR", ["16"]: "TXT", ["28"]: "AAAA", ["33"]: "SRV" }
 
-parse_args = ->
+parse_args = (argv = arg) ->
   i = 1
-  if arg[1] and not (arg[1]\match "^%-") and arg[1] ~= "run"
-    command = arg[1]
-    i = 2
-  if command == "keygen"
-    return
-  if command == "run" and arg[i] == "--config"
-    config_path = arg[i + 1]
-    i += 2
-  if command == "resolve"
-    name = arg[i]
+  command = "run"
+  config_path = nil
+  name = nil
+  wanted_type = 28
+  verbose = false
+  if argv[i] and (argv[i] == "run" or argv[i] == "resolve" or argv[i] == "id" or argv[i] == "keygen")
+    command = argv[i]
     i += 1
-    if arg[i] and not (arg[i]\match "^%-")
-      wanted_type = types[arg[i]\upper!] or tonumber(arg[i]) or 28
-      i += 1
-    if arg[i] == "--config"
-      config_path = arg[i + 1]
-  if command == "id" and arg[i] == "--config"
-    config_path = arg[i + 1]
-  for j = i, #arg
-    if arg[j] == "-v" or arg[j] == "--verbose"
+  while i <= #argv
+    value = argv[i]
+    if value == "--config"
+      config_path = argv[i + 1]
+      i += 2
+    else if value == "-v" or value == "--verbose"
       verbose = true
+      i += 1
+    else if command == "resolve" and not name
+      name = value
+      i += 1
+    else if command == "resolve"
+      wanted_type = types[value\upper!] or tonumber(value) or 28
+      i += 1
+    else
+      i += 1
+
 
 ensure_parent = (path) ->
   parent = path\match "^(.*)/[^/]+$"
@@ -99,7 +103,8 @@ print_type = (value, rtype) ->
   return
 
 resolve = ->
-  cfg = config.load config_path or "config.example.toml"
+  assert config_path, "dhtdns: --config FILE requis"
+  cfg = config.load config_path
   loop = transport.new_loop!
   id = crypto.hex_encode crypto.random_bytes 20
   node = dht.new loop: loop, session: wire.new_session(cfg.psk_bin), id: id,
@@ -125,13 +130,15 @@ main = ->
     print crypto.hex_encode crypto.random_bytes 32
     return
   if command == "id"
-    cfg = config.load config_path or "config.example.toml"
+    assert config_path, "dhtdns: --config FILE requis"
+    cfg = config.load config_path
     print load_id cfg
     return
   if command == "resolve"
     resolve!
     return
-  cfg = config.load config_path or "config.example.toml"
+  assert config_path, "dhtdns: --config FILE requis"
+  cfg = config.load config_path
   cfg.node.address = cfg.node.address or net.own_yggdrasil_ipv6(cfg.node.if_name)
   assert cfg.node.address, "dhtdns: adresse locale introuvable sur " .. tostring(cfg.node.if_name)
   id = load_id cfg
