@@ -25,7 +25,7 @@ new_session = (psk_bin) ->
       seen_nonces[old_nonce] = nil
     next_nonce += 1
 
-  seal = (payload) ->
+  seal = (payload) =>
     payload.ts = payload.ts or os.time!
     plaintext = assert json.encode(payload)
     nonce = crypto.random_bytes nonce_size
@@ -34,7 +34,7 @@ new_session = (psk_bin) ->
     tag = crypto.hmac_sha256(mac_key, prefix .. ciphertext)\sub(1, tag_size)
     prefix .. ciphertext .. tag
 
-  open = (frame) ->
+  open = (frame) =>
     return nil, "trame tronquée" if type(frame) ~= "string" or #frame < 5 + nonce_size + tag_size
     return nil, "magic invalide" unless frame\sub(1, 4) == magic
     return nil, "version invalide" unless frame\sub(5, 5) == version
