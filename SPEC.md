@@ -193,7 +193,8 @@ Tout message invalide, mal authentifié ou expiré est ignoré silencieusement
 
 ## 9. records.moon — publication DNS-SD
 
-`records.build(host, zone, services) -> { key -> value }` construit toutes les
+`records.build(opts) -> { key -> value }`, où
+`opts = { host, zone, address, origin, ttl, services }` construit toutes les
 valeurs à publier :
 
 - `AAAA` à `<host>.<zone>` (`rrset`) — adresse IPv6 Yggdrasil locale.
