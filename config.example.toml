@@ -1,0 +1,30 @@
+# dhtdns — configuration d'exemple (cf. SPEC.md §16)
+
+[node]
+name = "peron"                  # défaut : hostname système
+state_dir = "/var/lib/dhtdns"
+id_file = "/var/lib/dhtdns/node.id"
+if_name = "tun0"
+listen = "::"
+port = 5354
+# address = "200:..."           # optionnel ; sinon détecté sur if_name
+
+[group]
+psk_file = "/var/lib/dhtdns/psk"
+# psk = "<64 hex>"             # alternative à psk_file
+peers = []
+
+[dns]
+listen = "127.0.0.1"
+port = 8053
+zone = "y"
+ttl = 300
+
+[host]
+name = "peron"                  # FQDN = "<name>.<zone>"
+
+[[services]]
+name = "_http._tcp"
+port = 8080
+target = "peron"                # défaut : host.name
+txt = { path = "/" }

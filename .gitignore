@@ -1,0 +1,12 @@
+# Compilation MoonScript -> Lua (jamais commité)
+lib/*.lua
+
+# Artefacts et état local
+*.log
+node.id
+psk
+state.*
+
+# Éditeurs
+*.swp
+.DS_Store
