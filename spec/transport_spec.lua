@@ -6,21 +6,46 @@ describe("transport", function()
   it("transmet un datagramme UDP sur loopback", function()
     local loop = transport.new_loop()
     local received
-    local a = loop.add_udp("::1", 0, function() end)
-    local b = loop.add_udp("::1", 0, function(data, source) received = { data, source } end)
-    local b_addr = b:local_addr()
-    loop.add_timer(0, function()
-      loop.sendto(a, "ping", b_addr)
-      loop.add_timer(0.05, function() loop.stop() end)
-    end)
-    loop.run()
+    local a = loop:add_udp("::1", 0, function() end)
+    local b = loop:add_udp("::1", 0, function(data, source) received = { data, source } end)
+    local a_addr, b_addr = a:local_addr(), b:local_addr()
+    loop:add_timer(0.05, function() assert.is_true((loop:sendto(a, "ping", b_addr)) > 0) end)
+    loop:add_timer(0.3, function() loop:stop() end)
+    loop:run()
+    assert.are.same({ "ping", a_addr }, received)
   end)
 
-  it("déclenche un timer", function()
+  it("déclenche trois timers ordonnés", function()
+    local loop = transport.new_loop()
+    local order = {}
+    loop:add_timer(0, function() order[#order + 1] = 1 end)
+    loop:add_timer(0.05, function() order[#order + 1] = 2 end)
+    loop:add_timer(0.1, function() order[#order + 1] = 3; loop:stop() end)
+    loop:run()
+    assert.are.same({ 1, 2, 3 }, order)
+  end)
+
+  it("annule un timer", function()
     local loop = transport.new_loop()
     local fired = false
-    loop.add_timer(0, function() fired = true; loop.stop() end)
-    loop.run()
-    assert.is_true(fired)
+    local cancelled = loop:add_timer(0.05, function() fired = true end)
+    loop:add_timer(0, function() loop:cancel_timer(cancelled) end)
+    loop:add_timer(0.1, function() loop:stop() end)
+    loop:run()
+    assert.is_false(fired)
+  end)
+
+  it("permet le réarmement depuis un callback", function()
+    local loop = transport.new_loop()
+    local count = 0
+    local callback
+    callback = function()
+      count = count + 1
+      if count == 1 then loop:add_timer(0.01, callback) end
+      if count == 2 then loop:stop() end
+    end
+    loop:add_timer(0, callback)
+    loop:run()
+    assert.are.equal(2, count)
   end)
 end)
