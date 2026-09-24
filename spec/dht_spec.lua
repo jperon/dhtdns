@@ -129,6 +129,34 @@ describe("dht", function()
     assert.are.same({ ping = true, nodes = true, store = true, value = true }, seen)
   end)
 
+  it("fait un put/get itératif sur trois nœuds", function()
+    local loop = transport.new_loop()
+    local session = wire.new_session(string.rep("x", 32))
+    local a = dht.new { loop = loop, session = session, id = id("a0"), bind_ip = "::1", bind_port = 0 }
+    local b = dht.new { loop = loop, session = session, id = id("b0"), bind_ip = "::1", bind_port = 0 }
+    local c = dht.new { loop = loop, session = session, id = id("c0"), bind_ip = "::1", bind_port = 0 }
+    a:add_contact(b.id, b.addr)
+    b:add_contact(a.id, a.addr)
+    b:add_contact(c.id, c.addr)
+    c:add_contact(b.id, b.addr)
+    local key = crypto.hex_encode(crypto.sha256 "iterative")
+    local value = { kind = "rrset", seq = 1 }
+    local got
+    loop:add_timer(0, function()
+      a:put(key, value, function(count)
+        assert.is_true(count >= 1)
+        assert.are.same(value, b.storage[key] or c.storage[key])
+        c:get(key, function(result)
+          got = result
+          loop:stop()
+        end)
+      end)
+    end)
+    loop:add_timer(8, function() loop:stop() end)
+    loop:run()
+    assert.are.same(value, got)
+  end)
+
   it("signale le timeout d'une adresse morte", function()
     local loop = transport.new_loop()
     local session = wire.new_session(string.rep("t", 32))

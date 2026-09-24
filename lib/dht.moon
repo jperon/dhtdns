@@ -100,7 +100,7 @@ new = (opts) ->
 
   node.closest = (key_hex, count) =>
     contacts = {}
-    for _, bucket in ipairs node.buckets
+    for _, bucket in pairs node.buckets
       for _, contact in ipairs bucket
         contacts[#contacts + 1] = contact
     closest_contacts contacts, key_hex, count
@@ -115,7 +115,7 @@ new = (opts) ->
 
   node.stats = =>
     count = 0
-    for _, bucket in ipairs node.buckets
+    for _, bucket in pairs node.buckets
       count += #bucket
     { contacts: count, buckets: 161 }
 
@@ -184,6 +184,84 @@ new = (opts) ->
 
   node.store = (addr, key, value, cb) =>
     node\request addr, "stored", { t: "store", key: key, value: value }, cb
+
+  node.lookup = (key, value_request, cb) =>
+    target = key\sub 1, 40
+    candidates = node\closest target, node.k
+    queried = { [node.id]: true }
+    active = 0
+    done = false
+    finished = false
+    timer = nil
+    finish = (value) =>
+      unless finished
+        finished = true
+        node.loop\cancel_timer timer if timer
+        cb value
+    add_candidate = (contact) ->
+      return false unless (valid_id contact.id) and (type(contact.addr) == "string")
+      return false if contact.id == node.id or queried[contact.id]
+      if node\add_contact contact.id, contact.addr
+        candidates[#candidates + 1] = contact
+        return true
+      false
+    schedule = =>
+      return if finished
+      if active >= node.alpha or #candidates == 0
+        unless active > 0
+          finish nil
+        return
+      contact = table.remove candidates, 1
+      unless contact
+        finish nil
+        return
+      queried[contact.id] = true
+      active += 1
+      handler = (response) ->
+        active -= 1
+        if not finished
+          if response
+            if value_request and response.value ~= nil
+              finish response.value
+            else
+              for _, found in ipairs(response.nodes or {}) do
+                add_candidate found
+              schedule!
+          else
+            schedule!
+      if value_request
+        node\find_value contact.addr, key, handler
+      else
+        node\find_node contact.addr, target, handler
+    schedule!
+    timer = node.loop\add_timer 10, => finish nil
+
+  node.put = (key, value, cb) =>
+    node.storage[key] = value
+    node\lookup key, false, ->
+      targets = node\closest key, node.k
+      remaining = #targets
+      stored = 0
+      if remaining == 0
+        cb 0
+        return
+      for _, contact in ipairs targets
+        node\store contact.addr, key, value, (response) ->
+          stored += 1 if response and response.t == "stored"
+          remaining -= 1
+          if remaining == 0
+            cb stored
+
+  node.get = (key, cb) =>
+    if node.storage[key] ~= nil
+      cb node.storage[key]
+      return
+    node\lookup key, true, (value) =>
+      if value == nil
+        cb nil
+      else
+        node.storage[key] = value
+        cb value
 
   node.on_datagram = (frame, src) =>
     payload, reason = node.session\open(frame)
