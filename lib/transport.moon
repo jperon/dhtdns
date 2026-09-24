@@ -81,7 +81,7 @@ new_loop = ->
     target = parse_addr address
     error "adresse invalide" unless target
     sockaddr = make_sockaddr target.ip, target.port
-    bytes = ffi.string(data)
+    bytes = ffi.string(data, #data)
     ffi.C.sendto(handle.fd, bytes, #bytes, 0, sockaddr, ffi.sizeof("struct sockaddr_in6"))
 
   loop.add_timer = (delay, callback) =>

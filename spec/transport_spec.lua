@@ -15,6 +15,20 @@ describe("transport", function()
     assert.are.same({ "ping", a_addr }, received)
   end)
 
+  it("transmet un datagramme contenant un octet nul", function()
+    local loop = transport.new_loop()
+    local payload = string.rep("a", 40) .. "\0" .. string.rep("b", 80)
+    local received
+    local a = loop:add_udp("::1", 0, function() end)
+    local b = loop:add_udp("::1", 0, function(data, source) received = { data, source } end)
+    local a_addr, b_addr = a:local_addr(), b:local_addr()
+    loop:add_timer(0.05, function() assert.is_true((loop:sendto(a, payload, b_addr)) > 0) end)
+    loop:add_timer(0.3, function() loop:stop() end)
+    loop:run()
+    assert.are.same({ payload, a_addr }, received)
+    assert.are.equal(#payload, #received[1])
+  end)
+
   it("déclenche trois timers ordonnés", function()
     local loop = transport.new_loop()
     local order = {}

@@ -1,0 +1,251 @@
+crypto = require "lib.crypto"
+
+response_types =
+  pong: true
+  nodes: true
+  value: true
+  stored: true
+
+valid_id = (id) ->
+  type(id) == "string" and #id == 40 and (id\match "^[0-9a-f]+$") ~= nil
+
+distance = (a, b) ->
+  assert valid_id(a), "identifiant invalide"
+  assert valid_id(b), "identifiant invalide"
+  crypto.hex_encode crypto.xor_bytes(crypto.hex_decode(a), crypto.hex_decode(b))
+
+xor_closer = (target, x, y) ->
+  assert valid_id(target), "identifiant invalide"
+  assert valid_id(x), "identifiant invalide"
+  assert valid_id(y), "identifiant invalide"
+  distance(target, x) < distance(target, y)
+
+common_prefix = (a, b) ->
+  assert valid_id(a), "identifiant invalide"
+  assert valid_id(b), "identifiant invalide"
+  count = 0
+  for i = 1, 40
+    break unless a\sub(i, i) == b\sub(i, i)
+    count += 1
+  count
+
+closest_contacts = (contacts, key_hex, count) ->
+  target = key_hex\sub 1, 40
+  ordered = {}
+  for _, contact in ipairs contacts
+    if valid_id contact.id
+      ordered[#ordered + 1] = contact
+  table.sort ordered, (x, y) -> distance(target, x.id) < distance(target, y.id)
+  result = {}
+  for i = 1, math.min(count, #ordered)
+    result[i] = { id: ordered[i].id, addr: ordered[i].addr }
+  result
+
+new = (opts) ->
+  assert opts.loop and opts.session, "loop et session requis"
+  assert valid_id opts.id, "identifiant invalide"
+  node =
+    id: opts.id
+    k: opts.k or 8
+    alpha: opts.alpha or 3
+    verbose: opts.verbose or false
+    buckets: {}
+    storage: {}
+    transactions: {}
+    next_tx: 0
+    closed: false
+  for i = 0, 160
+    node.buckets[i] = {}
+
+  node.log = (message) ->
+    io.stderr\write "dht: " .. message .. "\n" if node.verbose
+
+  node.note_failure = (id) =>
+    for _, bucket in ipairs node.buckets
+      for _, contact in ipairs bucket
+        if contact.id == id or contact.addr == id
+          contact.failures += 1
+          return true
+    false
+
+  node.note_success = (id) =>
+    for _, bucket in ipairs node.buckets
+      for _, contact in ipairs bucket
+        if contact.id == id
+          contact.failures = 0
+          contact.last_seen = os.time!
+          return true
+    false
+
+  node.add_contact = (id, addr) =>
+    return false unless valid_id(id) and type(addr) == "string"
+    if id == node.id
+      return false
+    index = common_prefix node.id, id
+    for _, bucket in ipairs node.buckets
+      for position, contact in ipairs bucket
+        if contact.id == id
+          contact.addr = addr
+          contact.last_seen = os.time!
+          return true
+    bucket = node.buckets[index]
+    if #bucket < node.k
+      table.insert bucket, { id: id, addr: addr, failures: 0, last_seen: os.time!, tx: nil }
+      return true
+    for position, contact in ipairs bucket
+      if contact.failures >= 3
+        bucket[position] = { id: id, addr: addr, failures: 0, last_seen: os.time!, tx: nil }
+        return true
+    false
+
+  node.closest = (key_hex, count) =>
+    contacts = {}
+    for _, bucket in ipairs node.buckets
+      for _, contact in ipairs bucket
+        contacts[#contacts + 1] = contact
+    closest_contacts contacts, key_hex, count
+
+  node.tick = =>
+    for index, bucket in pairs node.buckets
+      kept = {}
+      for _, contact in ipairs bucket
+        table.insert kept, contact if contact.failures < 3
+      node.buckets[index] = kept
+    true
+
+  node.stats = =>
+    count = 0
+    for _, bucket in ipairs node.buckets
+      count += #bucket
+    { contacts: count, buckets: 161 }
+
+  node.find_contact = (addr) =>
+    for _, bucket in pairs node.buckets
+      for _, contact in ipairs bucket
+        return contact if contact.addr == addr
+    nil
+
+  node.send_message = (addr, message) =>
+    message.id = node.id
+    message.v = 1
+    frame = node.session\seal message
+    node.loop\sendto node.handle, frame, addr
+
+  node.finish_transaction = (tx, err, response) =>
+    transaction = node.transactions[tx]
+    return unless transaction
+    node.transactions[tx] = nil
+    node.loop\cancel_timer transaction.timer if transaction.timer
+    if err
+      node\note_failure transaction.addr
+      transaction.cb nil, err
+    else
+      node\note_success response.id
+      transaction.cb response
+
+  node.request = (addr, response_type, message, cb) =>
+    node.next_tx += 1
+    tx = node.next_tx
+    message.n = tx
+    contact = node\find_contact addr
+    transaction =
+      addr: addr
+      expected_id: contact and contact.id or nil
+      cb: cb
+      response_type: response_type
+      attempts: 0
+      timer: nil
+    node.transactions[tx] = transaction
+    transaction.send = =>
+      local ok, err, sent
+      transaction.attempts += 1
+      sent = {}
+      for key, value in pairs message
+        sent[key] = value
+      ok, err = pcall -> node\send_message addr, sent
+      unless ok
+        node\finish_transaction tx, err or "envoi impossible"
+        return
+      transaction.timer = node.loop\add_timer 2, =>
+        if transaction.attempts < 2
+          transaction\send!
+        else
+          node\finish_transaction tx, "timeout"
+    transaction\send!
+
+  node.ping = (addr, cb) =>
+    node\request addr, "pong", { t: "ping" }, cb
+
+  node.find_node = (addr, target, cb) =>
+    node\request addr, "nodes", { t: "find_node", target: target }, cb
+
+  node.find_value = (addr, key, cb) =>
+    node\request addr, "value", { t: "find_value", key: key }, cb
+
+  node.store = (addr, key, value, cb) =>
+    node\request addr, "stored", { t: "store", key: key, value: value }, cb
+
+  node.on_datagram = (frame, src) =>
+    payload, reason = node.session\open(frame)
+    if not payload
+      node.log "trame ignorée: " .. tostring(reason)
+      return false
+
+    if (response_types[payload.t]) and (payload.n)
+      transaction = node.transactions[payload.n]
+      return false unless transaction
+      return false unless transaction.response_type == payload.t
+      if transaction.expected_id
+        return false unless payload.id == transaction.expected_id
+      else
+        return false unless transaction.addr == src
+      node\finish_transaction payload.n, nil, payload
+      if valid_id payload.id
+        node\add_contact payload.id, src
+      return true
+
+    if valid_id payload.id
+      node\add_contact payload.id, src
+    reply = nil
+    if payload.t == "ping"
+      reply = { t: "pong" }
+    else if payload.t == "find_node" and valid_id payload.target
+      reply = { t: "nodes", target: payload.target, nodes: node\closest(payload.target, node.k) }
+    else if payload.t == "find_value" and type(payload.key) == "string"
+      reply = { t: "value", key: payload.key, value: node.storage[payload.key], nodes: node\closest(payload.key, node.k) }
+    else if payload.t == "store" and type(payload.key) == "string" and payload.value ~= nil
+      node.storage[payload.key] = payload.value
+      reply = { t: "stored", key: payload.key }
+    if reply and payload.n
+      reply.n = payload.n
+      node\send_message src, reply
+    true
+
+  node.bootstrap = (peers, cb) =>
+    cb = cb or ->
+    return cb 0 unless #peers > 0
+    remaining = #peers
+    done = false
+    watchdog = nil
+    finish = =>
+      unless done
+        done = true
+        node.loop\cancel_timer watchdog if watchdog
+        cb remaining
+    for _, addr in ipairs peers
+      node\ping addr, (err) ->
+        if err
+          remaining -= 1
+        else
+          node\find_node addr, node.id, ->
+            remaining -= 1
+        finish! if remaining == 0
+    watchdog = node.loop\add_timer 5, -> finish!
+
+  node.loop = opts.loop
+  node.session = opts.session
+  node.handle = node.loop\add_udp(opts.bind_ip, opts.bind_port, (frame, src) -> node\on_datagram(frame, src))
+  node.addr = node.handle\local_addr()
+  node
+
+{ :new, :distance, :xor_closer, :closest_contacts, :common_prefix }

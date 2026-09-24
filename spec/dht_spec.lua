@@ -1,0 +1,142 @@
+require "moonscript"
+package.moonpath = "lib/?.moon;" .. package.moonpath
+local crypto = require "lib.crypto"
+local dht = require "lib.dht"
+require "lib.net"
+local transport = require "lib.transport"
+local wire = require "lib.wire"
+
+local id = function(prefix)
+  return prefix .. string.rep("0", 40 - #prefix)
+end
+
+describe("dht", function()
+  it("calcule et compare les distances XOR", function()
+    local target = id("00")
+    local x = id("40")
+    local y = id("10")
+    assert.are.equal(40, #dht.distance(target, x))
+    assert.are.equal("40" .. string.rep("0", 38), dht.distance(target, x))
+    assert.is_true(dht.xor_closer(id("f0"), x, y))
+    assert.is_false(dht.xor_closer(id("f0"), y, x))
+  end)
+
+  it("trie et tronque les contacts proches", function()
+    local contacts = {
+      { id = id("40"), addr = "far" },
+      { id = id("10"), addr = "near" },
+      { id = id("20"), addr = "middle" },
+    }
+    local result = dht.closest_contacts(contacts, id("00") .. "ab", 2)
+    assert.are.same({ id("10"), id("20") }, { result[1].id, result[2].id })
+  end)
+
+  it("met à jour, refuse un bucket plein et évince un contact en échec", function()
+    local loop = transport.new_loop()
+    local session = wire.new_session(string.rep("k", 32))
+    local node = dht.new { loop = loop, session = session, id = id("00"), bind_ip = "::1", bind_port = 0, k = 2 }
+    local first = id("01")
+    local second = id("02")
+    local third = id("03")
+    assert.is_true(node:add_contact(first, "first"))
+    assert.is_true(node:add_contact(second, "second"))
+    assert.is_true(node:add_contact(first, "updated"))
+    assert.are.same({ contacts = 2, buckets = 161 }, node:stats())
+    for _, bucket in pairs(node.buckets) do
+      for _, contact in ipairs(bucket) do
+        if contact.id == first then contact.failures = 3 end
+      end
+    end
+    assert.is_true(node:add_contact(third, "third"))
+    assert.is_true(node:add_contact(id("04"), "fourth") == false)
+    local closest = node:closest(id("00"), 3)
+    assert.are.equal(2, #closest)
+  end)
+
+  it("enchaîne cinq ping sans perdre de transaction", function()
+    local loop = transport.new_loop()
+    local a = dht.new {
+      loop = loop,
+      session = wire.new_session(string.rep("p", 32)),
+      id = id("a0"),
+      bind_ip = "::1",
+      bind_port = 0,
+    }
+    local b = dht.new {
+      loop = loop,
+      session = wire.new_session(string.rep("p", 32)),
+      id = id("b0"),
+      bind_ip = "::1",
+      bind_port = 0,
+    }
+    assert.is_true(a:add_contact(b.id, b.addr))
+    local successes = 0
+    local send
+    send = function()
+      a:ping(b.addr, function(response)
+        if response and response.t == "pong" then
+          successes = successes + 1
+        end
+        if successes < 5 then
+          send()
+        else
+          assert.are.same({}, a.transactions)
+          loop:stop()
+        end
+      end)
+    end
+    loop:add_timer(0, send)
+    loop:add_timer(1, function() loop:stop() end)
+    loop:run()
+    assert.are.equal(5, successes)
+  end)
+
+  it("effectue les RPC, stocke et relit les valeurs", function()
+    local loop = transport.new_loop()
+    local session_a = wire.new_session(string.rep("s", 32))
+    local session_b = wire.new_session(string.rep("s", 32))
+    local a = dht.new { loop = loop, session = session_a, id = id("a0"), bind_ip = "::1", bind_port = 0 }
+    local b = dht.new { loop = loop, session = session_b, id = id("b0"), bind_ip = "::1", bind_port = 0 }
+    a:add_contact(b.id, b.addr)
+    a:add_contact(a.id, a.addr)
+    b:add_contact(a.id, a.addr)
+    b:add_contact(b.id, b.addr)
+    local key = crypto.hex_encode(crypto.sha256 "example")
+    local seen = {}
+    loop:add_timer(0, function()
+      a:ping(b.addr, function(response)
+        seen.ping = response.t == "pong"
+        loop:add_timer(0.1, function()
+          a:find_node(b.addr, a.id, function(nodes)
+            seen.nodes = nodes ~= nil
+            loop:add_timer(0.1, function()
+              a:store(b.addr, key, { kind = "rrset", seq = 1 }, function(stored)
+                seen.store = stored.t == "stored"
+                loop:add_timer(0.1, function()
+                  a:find_value(b.addr, key, function(value)
+                    seen.value = value.value.kind == "rrset"
+                    loop:stop()
+                  end)
+                end)
+              end)
+            end)
+          end)
+        end)
+      end)
+    end)
+    loop:add_timer(1, function() loop:stop() end)
+    loop:run()
+    assert.are.same({ ping = true, nodes = true, store = true, value = true }, seen)
+  end)
+
+  it("signale le timeout d'une adresse morte", function()
+    local loop = transport.new_loop()
+    local session = wire.new_session(string.rep("t", 32))
+    local node = dht.new { loop = loop, session = session, id = id("a0"), bind_ip = "::1", bind_port = 0 }
+    local result
+    loop:add_timer(0, function() node:ping("[::1]:1", function(err, reason) result = reason end) end)
+    loop:add_timer(5, function() loop:stop() end)
+    loop:run()
+    assert.are.equal("timeout", result)
+  end)
+end)
