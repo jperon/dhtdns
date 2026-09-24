@@ -1,53 +1,114 @@
 # dhtdns
 
-Service DNS décentralisé pair-à-pair sur le réseau **Yggdrasil**, écrit en
-MoonScript / LuaJIT / FFI. Une DHT (Kademlia) stocke les enregistrements
-publiés par les membres ; une PSK partagée authentifie et chiffre tous les
-échanges. Le service répond en `AAAA` (nom d'hôte → IPv6 Yggdrasil) et fait
-du service discovery façon DNS-SD (`SRV` / `TXT` / `PTR`), zone `.y`.
+`dhtdns` est un service DNS pair-à-pair pour le réseau Yggdrasil. Les nœuds
+échangent des enregistrements dans une DHT Kademlia et publient principalement
+des adresses `AAAA`, ainsi que des services DNS-SD (`SRV`, `TXT`, `PTR`) dans la
+zone `.y`.
 
-Voir [SPEC.md](SPEC.md) pour la spécification complète.
+## Installation
 
-## Architecture
+Avec Nix flakes :
 
+```nix
+{
+  inputs.dhtdns.url = "github:exemple/dhtdns";
+  # ...
+  nixosConfigurations.serveuse = nixpkgs.lib.nixosSystem {
+    modules = [
+      inputs.dhtdns.nixosModules.default
+      ({ ... }: {
+        services.dhtdns = {
+          enable = true;
+          nodeName = "ma-machine";
+          ifName = "tun0";
+          peers = [ "[fd00::42]:5354" ];
+          services = [ { name = "http"; port = 8080; } ];
+        };
+      })
+    ];
+  };
+}
 ```
-dhtdns.moon            CLI + daemon
-lib/crypto.moon         SHA-256, HMAC-SHA256, HKDF (FFI libcrypto)
-lib/toml.moon           parseur TOML minimal
-lib/wire.moon           trames PSK (auth + chiffrement)
-lib/records.moon        modèle d'enregistrements + DNS-SD
-lib/dns.moon            format DNS (parse/build, compression)
-lib/net.moon            adresse Yggdrasil locale
-lib/transport.moon      socket UDP non bloquante + boucle poll(2)
-lib/store.moon          magasin local clé→valeur, TTL, persistance
-lib/dht.moon            nœud Kademlia
-lib/resolver.moon       collage store + DHT + cache → réponses DNS
-lib/config.moon         chargement/validation de la config TOML
-spec/                   tests busted
+
+Le paquet peut aussi être construit hors de NixOS :
+
+```console
+$ nix build
+$ ./result/bin/dhtdns keygen
 ```
+
+## Configuration
+
+Le module NixOS génère la configuration. Pour une installation manuelle, copiez
+`config.example.toml` et adaptez notamment les chemins d'état :
+
+```toml
+# Identité locale et interface Yggdrasil
+[node]
+name = "ma-machine"
+if_name = "tun0"
+listen = "::"
+port = 5354
+state_dir = "/var/lib/dhtdns"
+id_file = "/var/lib/dhtdns/node.id"
+
+# Le fichier contient 32 octets hexadécimaux et ne doit jamais être versionné.
+[group]
+psk_file = "/var/lib/dhtdns/psk"
+peers = [ "[fd00::42]:5354" ]
+
+[dns]
+listen = "::1"
+port = 8053
+zone = "y"
+ttl = 300
+
+services = [
+  { name = "http", port = 8080, instance = "serveur-http" }
+]
+```
+
+Générez une PSK avec `dhtdns keygen` et copiez la sortie dans le fichier
+indiqué, avec les permissions `0600`.
 
 ## Utilisation
 
-```sh
-dhtdns.moon run --config config.toml       # démarre le daemon
-dhtdns.moon resolve NAME [TYPE] --config FILE  # résolution ponctuelle
-dhtdns.moon keygen                          # PSK hex de 32 octets
-dhtdns.moon id --config FILE                # affiche le node_id
+```console
+$ dhtdns run --config config.toml
+$ dhtdns resolve alice.y AAAA --config config.toml
+$ dhtdns resolve _http._tcp.y PTR --config config.toml
+$ dhtdns id --config config.toml
+$ dhtdns keygen
 ```
 
-Copier `config.example.toml` et renseigner la PSK (`psk` ou `psk_file`,
-32 octets en hexadécimal) ainsi que les `peers`.
+Le démon publie périodiquement son hôte et ses services, maintient son magasin
+local et répond aux requêtes DNS sur le socket configuré.
 
-## Tests
+## Architecture
 
-```sh
-busted spec/          # ou : luajit $(which busted)
-moonc -p lib/crypto.moon   # vérifie la compilation MoonScript
-moonj -e '...'             # exécution LuaJIT directe
-```
+- `dhtdns.moon` : CLI, publication et boucle du daemon.
+- `lib/crypto.moon` : SHA-256, HMAC, HKDF et FFI OpenSSL.
+- `lib/wire.moon` : authentification, chiffrement et anti-rejeu.
+- `lib/dht.moon` : table de routage et RPC Kademlia.
+- `lib/store.moon` : stockage local avec TTL et persistance atomique.
+- `lib/records.moon` : construction et fusion des enregistrements DNS-SD.
+- `lib/dns.moon` : encodage et décodage DNS.
+- `lib/transport.moon` : sockets UDP et boucle `poll(2)`.
+- `lib/resolver.moon` : résolution locale, DHT et cache.
 
-## Packaging Nix
+## Sécurité
 
-`default.nix` (`packages.${system}.default`) construit `bin/dhtdns` ;
-`module.nix` fournit le module NixOS `services.dhtdns`
-(voir [SPEC.md](SPEC.md) §19-20).
+La PSK de groupe n'est jamais placée dans le store Nix : le module utilise
+`/var/lib/dhtdns/psk`. Chaque trame est authentifiée par HMAC-SHA256 avant
+ déchiffrement, et son contenu est protégé par un flux dérivé avec HKDF. Les
+horodatages hors d'une fenêtre de cinq minutes et les nonces déjà vus sont
+rejetés. Le fichier de PSK doit être protégé par des permissions restrictives et
+la clé doit être partagée uniquement entre les membres autorisés.
+
+## Limites connues
+
+La DHT dépend de la disponibilité des pairs et de la connectivité Yggdrasil.
+Le format TOML supporté est volontairement minimal. Le service ne fournit pas
+la réplication ni la signature DNSSEC, et le mécanisme anti-rejeu est mémoire
+(LRU de 4096 nonces). La configuration et les ports doivent être cohérents avec
+les règles de pare-feu et l'interface Yggdrasil choisis.
