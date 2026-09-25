@@ -1,0 +1,1 @@
+#define IsModeDbg() 0
