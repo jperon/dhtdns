@@ -16,6 +16,8 @@ resolver = require "lib.resolver"
 net = require "lib.net"
 dns = require "lib.dns"
 fs = require "lib.fs"
+ffi_ok = pcall require, "ffi"
+dhtmod = require "dhtmod" unless ffi_ok
 native = _G.DHTDNS_EMBEDDED_LIBC
 
 arg = _G.arg or {}
@@ -95,7 +97,9 @@ print_type = (value, rtype) ->
       if record.type == rtype
         raw = crypto.hex_decode record.rdata
         if rtype == 28
-          if native
+          if dhtmod
+            print dhtmod.inet_ntop(10, raw)
+          else if native
             print native.inet_ntop(10, raw)
           else
             ffi = require "ffi"

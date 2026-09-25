@@ -1,14 +1,20 @@
-ffi = require "ffi"
+ffi_ok, ffi = pcall require, "ffi"
+dhtmod = require "dhtmod" unless ffi_ok
 native = _G.DHTDNS_EMBEDDED_LIBC
 crypto = require "lib.crypto"
 dns = require "lib.dns"
-ffi.cdef [[ int inet_pton(int af, const char *src, void *dst); ]]
+if ffi_ok
+  ffi.cdef [[ int inet_pton(int af, const char *src, void *dst); ]]
 
 u16 = (n) -> string.char math.floor(n / 256) % 256, n % 256
 u32 = (n) -> string.char math.floor(n / 16777216) % 256, math.floor(n / 65536) % 256, math.floor(n / 256) % 256, n % 256
 
 key = (name) -> crypto.hex_encode crypto.blake2b (string.lower name)
 encode_aaaa = (address) ->
+  if dhtmod
+    out = dhtmod.inet_pton 10, address
+    assert out, "adresse IPv6 invalide"
+    return out
   if native
     out = native.inet_pton 10, address
     assert out, "adresse IPv6 invalide"

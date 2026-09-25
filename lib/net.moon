@@ -1,16 +1,22 @@
-ffi = require "ffi"
+ffi_ok, ffi = pcall require, "ffi"
+dhtmod = require "dhtmod" unless ffi_ok
 native = _G.DHTDNS_EMBEDDED_LIBC
 
-pcall ffi.cdef, [[int inet_pton(int af, const char *src, void *dst);]]
-pcall ffi.cdef, [[const char *inet_ntop(int af, const void *src, char *dst, unsigned int size);]]
+if ffi_ok
+  pcall ffi.cdef, [[int inet_pton(int af, const char *src, void *dst);]]
+  pcall ffi.cdef, [[const char *inet_ntop(int af, const void *src, char *dst, unsigned int size);]]
 
 format_ipv6 = (hex32) ->
   return nil unless type(hex32) == "string" and #hex32 == 32 and hex32\match "^%x+$"
-  bytes = ffi.new "unsigned char[16]"
   address = {}
   for i = 1, 8
     address[i] = hex32\sub((i - 1) * 4 + 1, i * 4)
   address = table.concat address, ":"
+  if dhtmod
+    raw = dhtmod.inet_pton 10, address
+    return dhtmod.inet_ntop 10, raw if raw
+    return nil
+  bytes = ffi.new "unsigned char[16]"
   if native
     raw = native.inet_pton 10, address
     return native.inet_ntop 10, raw if raw

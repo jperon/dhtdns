@@ -2,7 +2,16 @@
 -- Charge la bibliothèque dans l'ordre : DHTDNS_LIBMONOCYPHER, "monocypher",
 -- "libmonocypher.so", puis scan du store Nix pour les chemins absolus.
 
-ffi = require "ffi"
+-- Backend : ffi + Monocypher sous LuaJIT (comportement historique), dhtmod
+-- (module C natif) sous Cosmo/Lua 5.4 où `ffi` n'existe pas.
+ffi_ok, ffi = pcall require, "ffi"
+dhtmod = require "dhtmod" unless ffi_ok
+
+-- Sans ffi, les cdefs ci-dessous sont sans objet : on neutralise l'objet pour
+-- garder le chargement inconditionnel. Les branches `dhtmod` retournent avant
+-- tout usage réel de ffi.
+unless ffi_ok
+  ffi = { cdef: -> nil, C: {}, new: -> nil, string: -> nil, copy: -> nil, cast: -> nil }
 
 ffi.cdef[[
 typedef struct {
@@ -82,13 +91,15 @@ locate_libmonocypher = ->
     return lib, path if ok
   error "libmonocypher introuvable (essayez DHTDNS_LIBMONOCYPHER=<chemin>)"
 
-embedded = _G.DHTDNS_EMBEDDED_MONOCYPHER
-lib, libname = nil, nil
-lib, libname = locate_libmonocypher! unless embedded
+embedded, lib, libname = nil, nil, nil
+if ffi_ok
+  embedded = _G.DHTDNS_EMBEDDED_MONOCYPHER
+  lib, libname = locate_libmonocypher! unless embedded
 
 blake2b = (s, out_len = 32) ->
   assert type(s) == "string", "blake2b : entrée chaîne requise"
   assert out_len >= 1 and out_len <= 64, "blake2b : sortie 1-64 octets"
+  return dhtmod.blake2b(s, out_len) if dhtmod
   return embedded.blake2b(s, out_len) if embedded
   buf = ffi.new "uint8_t[?]", out_len
   lib.crypto_blake2b buf, out_len, s, #s
@@ -98,6 +109,7 @@ blake2b_keyed = (key, s, out_len = 32) ->
   assert type(key) == "string", "blake2b_keyed : clé chaîne requise"
   assert type(s) == "string", "blake2b_keyed : message chaîne requise"
   assert out_len >= 1 and out_len <= 64, "blake2b_keyed : sortie 1-64 octets"
+  return dhtmod.blake2b_keyed(key, s, out_len) if dhtmod
   return embedded.blake2b_keyed(key, s, out_len) if embedded
   buf = ffi.new "uint8_t[?]", out_len
   lib.crypto_blake2b_keyed buf, out_len, key, #key, s, #s
@@ -106,6 +118,7 @@ blake2b_keyed = (key, s, out_len = 32) ->
 aead_lock = (key, nonce, ad, plaintext) ->
   assert #key == 32, "aead_lock : clé 32 octets requise"
   assert #nonce == 24, "aead_lock : nonce 24 octets requis"
+  return dhtmod.aead_lock(key, nonce, ad, plaintext) if dhtmod
   return embedded.aead_lock(key, nonce, ad, plaintext) if embedded
   ciphertext = ffi.new("uint8_t[?]", #plaintext)
   mac = ffi.new("uint8_t[16]")
@@ -116,6 +129,7 @@ aead_unlock = (key, nonce, ad, ciphertext, mac16) ->
   assert #key == 32, "aead_unlock : clé 32 octets requise"
   assert #nonce == 24, "aead_unlock : nonce 24 octets requis"
   assert #mac16 == 16, "aead_unlock : mac 16 octets requis"
+  return dhtmod.aead_unlock(key, nonce, ad, ciphertext, mac16) if dhtmod
   return embedded.aead_unlock(key, nonce, ad, ciphertext, mac16) if embedded
   plaintext = ffi.new("uint8_t[?]", #ciphertext)
   ok = lib.crypto_aead_unlock plaintext, mac16, key, nonce, ad, #ad, ciphertext, #ciphertext
@@ -126,23 +140,25 @@ aead_unlock = (key, nonce, ad, ciphertext, mac16) ->
 
 constant_time_eq = (a, b) ->
   return false if #a != #b
-  if #a == 16
-    return embedded.verify16(a, b) if embedded
-    return lib.crypto_verify16(a, b) == 0
-  elseif #a == 32
-    return embedded.verify32(a, b) if embedded
-    return lib.crypto_verify32(a, b) == 0
-  elseif #a == 64
-    return embedded.verify64(a, b) if embedded
-    return lib.crypto_verify64(a, b) == 0
-  else
-    diff = 0
-    for i = 1, #a
-      diff += math.abs(string.byte(a, i) - string.byte(b, i))
-    diff == 0
+  -- dhtmod n'expose pas crypto_verify* : comparaison en temps constant en Lua.
+  unless dhtmod
+    if #a == 16
+      return embedded.verify16(a, b) if embedded
+      return lib.crypto_verify16(a, b) == 0
+    elseif #a == 32
+      return embedded.verify32(a, b) if embedded
+      return lib.crypto_verify32(a, b) == 0
+    elseif #a == 64
+      return embedded.verify64(a, b) if embedded
+      return lib.crypto_verify64(a, b) == 0
+  diff = 0
+  for i = 1, #a
+    diff += math.abs(string.byte(a, i) - string.byte(b, i))
+  diff == 0
 
 random_bytes = (n) ->
   return "" if n == 0
+  return dhtmod.random_bytes(n) if dhtmod
   return embedded.random_bytes(n) if embedded
   buf = ffi.new("uint8_t[?]", n)
   filled = 0
@@ -162,14 +178,17 @@ random_bytes = (n) ->
   ffi.string(buf, n)
 
 hex_encode = (bin) ->
+  return dhtmod.hex_encode(bin) if dhtmod
   (bin\gsub ".", (c) -> string.format "%02x", string.byte c)
 
 hex_decode = (hex) ->
   assert #hex % 2 == 0, "hex_decode : longueur impaire"
+  return dhtmod.hex_decode(hex) if dhtmod
   out = [string.char(tonumber(hex\sub(i, i + 1), 16)) for i = 1, #hex, 2]
   table.concat out
 
 wipe = (s) ->
+  return nil if dhtmod
   return embedded.wipe(s) if embedded
   buf = ffi.new("uint8_t[?]", #s)
   ffi.copy(buf, s, #s)

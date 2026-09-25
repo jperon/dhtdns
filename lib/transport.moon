@@ -1,8 +1,12 @@
-ffi = require "ffi"
+-- Backend : dhtmod (Cosmo), libc embarquée (`native`, binaire statique LuaJIT)
+-- ou ffi direct sous LuaJIT.
+ffi_ok, ffi = pcall require, "ffi"
+dhtmod = require "dhtmod" unless ffi_ok
 native = _G.DHTDNS_EMBEDDED_LIBC
-pcall ffi.cdef, [[struct pollfd { int fd; short events; short revents; }; struct timespec { long tv_sec; long tv_nsec; };]]
-pcall ffi.cdef, [[struct sockaddr_in6 { unsigned short sin6_family; unsigned short sin6_port; unsigned int sin6_flowinfo; unsigned char sin6_addr[16]; unsigned int sin6_scope_id; };]]
-ffi.cdef [[
+if ffi_ok
+  pcall ffi.cdef, [[struct pollfd { int fd; short events; short revents; }; struct timespec { long tv_sec; long tv_nsec; };]]
+  pcall ffi.cdef, [[struct sockaddr_in6 { unsigned short sin6_family; unsigned short sin6_port; unsigned int sin6_flowinfo; unsigned char sin6_addr[16]; unsigned int sin6_scope_id; };]]
+  ffi.cdef [[
 int socket(int, int, int); int setsockopt(int, int, int, const void *, unsigned int);
 int bind(int, const struct sockaddr_in6 *, unsigned int); int fcntl(int, int, ...);
 int poll(struct pollfd *, unsigned long, int); int getsockname(int, struct sockaddr_in6 *, unsigned int *);
@@ -108,6 +112,77 @@ new_native_loop = ->
     true
   loop
 
+new_dhtmod_loop = ->
+  fds, timers = {}, {}
+  next_timer = 0
+  running = false
+
+  loop = {}
+  loop.add_udp = (ip, port, callback) =>
+    fd, err = dhtmod.socket_udp!
+    assert fd, err
+    ok, bind_err = dhtmod.bind fd, ip, port
+    assert ok, bind_err
+    handle = { fd: fd }
+    fds[fd] = { events: POLLIN, callback: ->
+      data, source = dhtmod.recvfrom fd
+      callback data, source if data
+    }
+    handle.local_addr = -> dhtmod.local_addr fd
+    handle
+
+  loop.sendto = (handle, data, address) =>
+    target = parse_addr address
+    error "adresse invalide" unless target
+    result, err = dhtmod.sendto handle.fd, data, target.ip, target.port
+    assert result, err
+    result
+
+  loop.add_timer = (delay, callback) =>
+    next_timer += 1
+    timers[next_timer] = { deadline: dhtmod.now! + delay, callback: callback, active: true }
+    next_timer
+
+  loop.cancel_timer = (id) => timers[id].active = false if timers[id]
+  loop.add_fd = (fd, events, callback) => fds[fd] = { events: events, callback: callback }
+  loop.remove_fd = (fd) => fds[fd] = nil
+  loop.stop = => running = false
+  loop.run = =>
+    running = true
+    while running
+      now_value = dhtmod.now!
+      timeout = -1
+      for _, timer in pairs timers
+        continue unless timer.active
+        remaining = timer.deadline - now_value
+        if remaining <= 0
+          timeout = 0
+          break
+        ms = math.ceil remaining * 1000
+        ms = 1 if ms < 1
+        if timeout < 0 or ms < timeout
+          timeout = ms
+      if timeout == 0
+        due = {}
+        for id, timer in pairs timers
+          due[#due + 1] = id if timer.active and timer.deadline <= now_value
+        for _, id in ipairs due
+          timer = timers[id]
+          timer.active = false
+          timer.callback! if timer
+        continue
+      items = {}
+      for fd in pairs fds
+        items[#items + 1] = fd
+      if #items > 0 or timeout != -1
+        ready, poll_error = dhtmod.poll items, timeout
+        assert ready, poll_error
+        for _, fd in ipairs ready
+          entry = fds[fd]
+          entry.callback! if entry
+    true
+  loop
+
 new_ffi_loop = ->
   fds, timers = {}, {}
   next_timer = 0
@@ -205,6 +280,7 @@ new_ffi_loop = ->
   loop
 
 new_loop = ->
+  return new_dhtmod_loop! if dhtmod
   return new_native_loop! if native
   new_ffi_loop!
 

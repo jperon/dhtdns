@@ -1,9 +1,7 @@
-ffi = require "ffi"
-
-ffi.cdef [[
-int inet_pton(int af, const char *src, void *dst);
-]]
-ffi = require "ffi"
+-- Pas de `ffi` ici : le cdef d'inet_pton était vestigial. `bit` est le module
+-- natif de LuaJIT sous LuaJIT ; sous Cosmo, l'APE embarque cosmo/bit.lua
+-- (opérateurs Lua 5.4 &/|) sous le nom de module "bit", chargé par le même
+-- `require`.
 bit = require "bit"
 u16 = (n) -> string.char math.floor(n / 256) % 256, n % 256
 u32 = (n) -> string.char math.floor(n / 16777216) % 256, math.floor(n / 65536) % 256, math.floor(n / 256) % 256, n % 256
