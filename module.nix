@@ -118,7 +118,9 @@ in {
         Type = "oneshot";
         RemainAfterExit = true;
         ExecStart = [
-          "${pkgs.systemd}/bin/resolvectl dns ${cfg.ifName} ${cfg.dnsListen}:${toString cfg.dnsPort}"
+          # IPv6 entre crochets : sans elles, `::1:8053` est lu comme une
+          # adresse IPv6 (dernier groupe 0x8053), pas comme un port.
+          "${pkgs.systemd}/bin/resolvectl dns ${cfg.ifName} [${cfg.dnsListen}]:${toString cfg.dnsPort}"
           "${pkgs.systemd}/bin/resolvectl domain ${cfg.ifName} ~${cfg.zone}"
         ];
         ExecStop = "${pkgs.systemd}/bin/resolvectl revert ${cfg.ifName}";
