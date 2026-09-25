@@ -48,57 +48,110 @@ $ ./result/bin/dhtdns keygen
 ## Binaire APE Cosmopolitan
 
 `cosmo/build.sh` construit `dhtdns.com`, un unique fichier APE (MZ+ELF) qui
-embarque Lua 5.4, mbedtls, le module natif `dhtmod` et les sources
-Lua/MoonScript précompilées. Aucune dépendance dynamique :
+embarque Lua 5.4, le module natif `dhtmod` et les sources Lua/MoonScript
+précompilées. Aucune dépendance dynamique, et **aucune bibliothèque crypto
+externe** : BLAKE2b, ChaCha20, Poly1305 et XChaCha20-Poly1305 sont
+implémentés dans `cosmo/dhtmod.c` (RFC 7693 et RFC 8439) :
 
 ```console
-$ cosmo/build.sh                 # utilise /opt/cosmo par défaut
+$ COSMO=/chemin/vers/cosmocc-4.0.2 cosmo/build.sh   # ou /opt/cosmo
 $ ./dhtdns.com keygen            # 64 caractères hexadécimaux
-$ ./dhtdns.com --selftest        # crypto, getrandom, socket ::1
-$ cosmo/two-nodes.sh             # deux daemons, résolution DHT via DNS UDP
+$ ./dhtdns.com --selftest        # crypto (KAT Monocypher + RFC 8439), getrandom, socket ::1
+$ cosmo/two-nodes.sh ./dhtdns.com  # deux daemons, résolution DHT via DNS UDP
 ```
 
-La dérivation Nix équivalente est `cosmo.nix` :
+La dérivation Nix équivalente est `cosmo.nix`, **pure et hors ligne** : la
+toolchain vient de la release GitHub figée `cosmocc-4.0.2.zip` (hash SRI
+`sha256-hbjDekBthi5latTsFL6fbOR0wbQ2uWFekaVSCKztP0Q=`), récupérée une fois
+par `fetchurl` puis mise en cache dans le store :
 
 ```console
-$ nix build .#cosmo --impure     # /opt/cosmo en entrée absolue
+$ nix build .#cosmo              # sans --impure
 $ ./result/bin/dhtdns.com --selftest
+$ nix build .#cosmo --offline    # prouve l'absence d'accès réseau au build
 ```
 
-`cosmo.nix` accepte un argument `cosmo` (chemin d'un checkout Cosmopolitan ou
-dérivation exposant la même arborescence). La première version dépend donc de
-`/opt/cosmo`, ce qui impose `--impure` en évaluation flake. Le paquet
-`cosmocc-2.2` de nixpkgs n'est **pas** utilisable : il encapsule GCC 9.2.0 et
-produit un ELF statique ordinaire, sans en-tête `MZ` d'APE ; le cosmocc
-officiel (GCC 11.2.0) le produit.
+Il n'y a plus de dépendance à `/opt/cosmo`, ni `--impure`. Le paquet
+`cosmocc-2.2` de nixpkgs n'est **pas** utilisable : il produit un ELF statique
+ordinaire, sans en-tête `MZ` d'APE.
+
+### Provenance des sources Lua
+
+La release cosmocc fournit `libcosmo.a` mais **pas** de `lua.a`. `lua.a` est
+donc compilé par `cosmo/build-lua.sh` depuis les sources **Lua 5.4.3**
+vendoriées dans `cosmo/third_party/lua/` (ensemble `CORE_O` + `LIB_O` de
+`src/Makefile`, sans interpréteur ni bibliothèque de test). Provenance :
+archive officielle `lua-5.4.3.tar.gz` de <https://www.lua.org/ftp/>,
+SHA-256 SRI `sha256-+GEidhaeO/y8+48iYZW/xuRm/hMELxB2y96St+yWu/s=`. Les
+sources modifiées par Cosmopolitan dans `/opt/cosmo/third_party/lua/` ne
+sont volontairement pas utilisées : elles ciblent un autre commit de
+Cosmopolitan et ne compilent pas contre les en-têtes de la release 4.0.2
+(déclarations `ctype` manquantes).
 
 ## APE aarch64 et « fat » x86-64 + aarch64
 
 Le même binaire peut être construit pour aarch64 (Apple Silicon, ARM64 Linux).
-Cosmopolitan ne fournit pas de `lua.a` aarch64 : `cosmo/build-lua-aarch64.sh`
-le compile depuis `third_party/lua/` avec `aarch64-unknown-cosmo-cc`, puis
+`cosmo/build-lua.sh` compile `lua.a` avec `aarch64-unknown-cosmo-cc`, puis
 `cosmo/build-aarch64.sh` lie un ELF aarch64 et le transforme en APE avec
-`apelink` (le chemin `cosmocc` ne produit qu'un ELF brut pour cette
-architecture) :
+`apelink` (le `cosmocc` de la release est un compilateur « fat » : il fusionne
+les deux architectures lui-même ; pour garder un artefact aarch64 seul, on
+lie l'ELF brut et on greffe le loader avec `apelink`) :
 
 ```console
-$ cosmo/build-aarch64.sh          # -> dhtdns-aarch64.com (APE MZ)
-$ qemu-aarch64 build/cosmo-aarch64/dhtdns-aarch64.elf --selftest
+$ COSMO=/chemin/vers/cosmocc-4.0.2 cosmo/build-aarch64.sh   # -> dhtdns-aarch64.com
+$ qemu-aarch64 "$COSMO/bin/ape-aarch64.elf" build/cosmo-aarch64/dhtdns-aarch64.elf --selftest
 ```
 
 Pour un unique fichier exécutable sur les deux architectures, `apelink`
 fusionne les deux ELF en une APE « fat » :
 
 ```console
-$ cosmo/build-fat.sh              # -> dhtdns-fat.com (x86-64 + aarch64)
+$ COSMO=... cosmo/build-fat.sh    # -> dhtdns-fat.com (x86-64 + aarch64)
 ```
 
-La dérivation Nix aarch64 correspondante est `cosmo.nix` avec
-`arch = "aarch64"`, exposée comme `.#cosmo-aarch64` :
+> **Attention** : une APE « fat » est un polyglotte shell qui se réécrit
+> lui-même en ELF au premier lancement. Elle doit donc vivre dans un
+> répertoire **inscriptible** : copiez-la hors du store Nix avant de
+> l'exécuter, ou utilisez le loader `ape`. Les APE mono-architecture
+> (`dhtdns.com`, `dhtdns-aarch64.com`) s'exécutent directement, y compris
+> depuis le store.
+
+Les dérivations Nix correspondantes sont `.#cosmo-aarch64` et `.#cosmo-fat` :
 
 ```console
-$ nix build .#cosmo-aarch64 --impure
+$ nix build .#cosmo-aarch64      # APE aarch64 seul
+$ nix build .#cosmo-fat          # APE fat x86-64 + aarch64
 ```
+
+Pour tester l'APE aarch64 construit par Nix sous qemu, le loader
+`ape-aarch64.elf` est lui aussi fourni par la dérivation `cosmocc` :
+
+```console
+$ aarch64=$(nix build .#cosmo-aarch64 --no-link --print-out-paths | tail -1)
+$ cosmocc=$(nix build .#cosmocc --no-link --print-out-paths | tail -1)
+$ qemu-aarch64 "$cosmocc/bin/ape-aarch64.elf" "$aarch64/bin/dhtdns-aarch64.com" --selftest
+```
+
+## Choix de l'implémentation (musl / Cosmopolitan)
+
+Le service NixOS utilise par défaut l'APE Cosmopolitan x86_64
+(`services.dhtdns.variant = "cosmo"`, paquet `pkgs.dhtdns-cosmo`). Pour
+revenir au binaire statique musl :
+
+```nix
+services.dhtdns = {
+  enable = true;
+  variant = "static";          # ou explicitement :
+  # package = pkgs.dhtdns;     # musl statique
+  # package = pkgs.dhtdns-cosmo;  # APE x86_64 (défaut)
+};
+```
+
+Les paquets `pkgs.dhtdns` (musl), `pkgs.dhtdns-static`, `pkgs.dhtdns-cosmo`,
+`pkgs.dhtdns-cosmo-aarch64` et `pkgs.dhtdns-cosmo-fat` sont fournis par
+`inputs.dhtdns.overlays.default`. Une configuration sans cet overlay garde
+`pkgs.dhtdns` (le repli est automatique si `pkgs.dhtdns-cosmo` est absent).
+L'option `package` reste prioritaire sur `variant`.
 
 ## Configuration
 

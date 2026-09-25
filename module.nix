@@ -22,11 +22,31 @@ let
 in {
   options.services.dhtdns = {
     enable = lib.mkEnableOption "dhtdns";
+    variant = lib.mkOption {
+      type = lib.types.enum [ "cosmo" "static" ];
+      default = "cosmo";
+      description = ''
+        Implémentation lancée par le service : `"cosmo"` (APE Cosmopolitan
+        x86_64 auto-contenu, `pkgs.dhtdns-cosmo`) ou `"static"` (binaire
+        musl, `pkgs.dhtdns`). Sans effet si `package` est fixé explicitement.
+      '';
+    };
     package = lib.mkOption {
       type = lib.types.package;
-      default = pkgs.dhtdns;
-      defaultText = "pkgs.dhtdns (fourni par l'overlay dhtdns)";
-      example = lib.literalExpression "pkgs.dhtdns";
+      default =
+        if cfg.variant == "cosmo"
+        then (pkgs.dhtdns-cosmo or pkgs.dhtdns)
+        else pkgs.dhtdns;
+      defaultText = lib.literalExpression ''
+        if variant == "cosmo" then pkgs.dhtdns-cosmo else pkgs.dhtdns
+      '';
+      example = lib.literalExpression "pkgs.dhtdns-cosmo";
+      description = ''
+        Paquet dhtdns à utiliser. `pkgs.dhtdns-cosmo` (APE Cosmopolitan
+        x86_64) et `pkgs.dhtdns` (musl statique) sont fournis par l'overlay
+        du flake dhtdns ; `pkgs.dhtdns-cosmo` retombe sur `pkgs.dhtdns` si
+        l'overlay ne l'expose pas.
+      '';
     };
     nodeName = lib.mkOption { type = lib.types.str; default = config.networking.hostName; };
     hostName = lib.mkOption {
