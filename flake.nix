@@ -13,6 +13,7 @@
           default = pkgs.callPackage ./default.nix { };
         } // pkgs.lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "x86_64-linux") {
           static = pkgs.callPackage ./static.nix { };
+          cosmo = pkgs.callPackage ./cosmo.nix { };
         });
       nixosModules.default = import ./module.nix;
       devShells = forEachSystem (pkgs: {
