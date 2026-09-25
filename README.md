@@ -45,6 +45,33 @@ $ nix build .#static
 $ ./result/bin/dhtdns keygen
 ```
 
+## Binaire APE Cosmopolitan
+
+`cosmo/build.sh` construit `dhtdns.com`, un unique fichier APE (MZ+ELF) qui
+embarque Lua 5.4, mbedtls, le module natif `dhtmod` et les sources
+Lua/MoonScript précompilées. Aucune dépendance dynamique :
+
+```console
+$ cosmo/build.sh                 # utilise /opt/cosmo par défaut
+$ ./dhtdns.com keygen            # 64 caractères hexadécimaux
+$ ./dhtdns.com --selftest        # crypto, getrandom, socket ::1
+$ cosmo/two-nodes.sh             # deux daemons, résolution DHT via DNS UDP
+```
+
+La dérivation Nix équivalente est `cosmo.nix` :
+
+```console
+$ nix build .#cosmo --impure     # /opt/cosmo en entrée absolue
+$ ./result/bin/dhtdns.com --selftest
+```
+
+`cosmo.nix` accepte un argument `cosmo` (chemin d'un checkout Cosmopolitan ou
+dérivation exposant la même arborescence). La première version dépend donc de
+`/opt/cosmo`, ce qui impose `--impure` en évaluation flake. Le paquet
+`cosmocc-2.2` de nixpkgs n'est **pas** utilisable : il encapsule GCC 9.2.0 et
+produit un ELF statique ordinaire, sans en-tête `MZ` d'APE ; le cosmocc
+officiel (GCC 11.2.0) le produit.
+
 ## Configuration
 
 Le module NixOS génère la configuration. Pour une installation manuelle, copiez
