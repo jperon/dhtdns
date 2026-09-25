@@ -33,6 +33,16 @@
 let
   isAarch64 = arch == "aarch64";
 
+  # Cosmopolitan ships its own APE loader as a *normal* ELF (`bin/ape-*.elf`).
+  # Unlike the APE itself (whose MZ + shell-stub header only a shell can
+  # interpret), that ELF runs under a plain `execve(2)` -- which is what
+  # systemd and every non-shell launcher use. Each flavour gets a `bin/dhtdns`
+  # shell wrapper around the matching loader; the loader is copied into the
+  # package so the runtime closure stays tiny (the loader is ~9 KiB, the whole
+  # `cosmocc` toolchain is much larger) while the portable `*.com` APE remains
+  # in place and executable on its own from a shell.
+  apeLoaderName = if isAarch64 then "ape-aarch64.elf" else "ape-x86_64.elf";
+
   # Common environment for every flavour.
   common = ''
     export COSMO="${cosmoccToolchain}"
@@ -77,18 +87,28 @@ stdenvNoCC.mkDerivation {
 
   installPhase = ''
     runHook preInstall
+    install -Dm755 "${cosmoccToolchain}/bin/${apeLoaderName}" "$out/libexec/${apeLoaderName}"
+    # `wrap_ape <installed-ape-path>` writes the `execve`-friendly entry point.
+    # The managed file only ever execs the loader with the APE and the full
+    # argument vector, so signals and exit status pass straight through.
+    wrap_ape() {
+      local ape="$1"
+      cat > "$out/bin/dhtdns" <<EOF
+#!${bash}/bin/bash
+exec "$out/libexec/${apeLoaderName}" "$ape" "\$@"
+EOF
+      chmod 0755 "$out/bin/dhtdns"
+    }
   '' + (
-    # Also expose a plain `dhtdns` entry point so the NixOS module's
-    # `${package}/bin/dhtdns` works regardless of the APE's filename.
     if fat then ''
       install -Dm755 "$TMPDIR/dhtdns-fat.com" "$out/bin/dhtdns-fat.com"
-      ln -s dhtdns-fat.com "$out/bin/dhtdns"
+      wrap_ape "$out/bin/dhtdns-fat.com"
     '' else if isAarch64 then ''
       install -Dm755 "$TMPDIR/dhtdns-aarch64.com" "$out/bin/dhtdns-aarch64.com"
-      ln -s dhtdns-aarch64.com "$out/bin/dhtdns"
+      wrap_ape "$out/bin/dhtdns-aarch64.com"
     '' else ''
       install -Dm755 "$TMPDIR/dhtdns.com" "$out/bin/dhtdns.com"
-      ln -s dhtdns.com "$out/bin/dhtdns"
+      wrap_ape "$out/bin/dhtdns.com"
     ''
   ) + ''
     runHook postInstall
@@ -97,10 +117,7 @@ stdenvNoCC.mkDerivation {
   meta = {
     description = "Peer-to-peer DNS service for Yggdrasil, as a single Cosmopolitan APE";
     license = lib.licenses.mit;
-    mainProgram =
-      if fat then "dhtdns-fat.com"
-      else if isAarch64 then "dhtdns-aarch64.com"
-      else "dhtdns.com";
+    mainProgram = "dhtdns";
     # Cross-builds for aarch64/fat run on an x86_64 host.
     platforms = [ "x86_64-linux" ];
   };
