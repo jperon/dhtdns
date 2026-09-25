@@ -68,7 +68,8 @@ in {
       serviceConfig = {
         Type = "oneshot";
         RemainAfterExit = true;
-        ExecStart = ''
+        ExecStart = pkgs.writeShellScript "dhtdns-key" ''
+          set -eu
           install -d -m 0750 -o dhtdns -g dhtdns /var/lib/dhtdns
           if [ ! -s ${cfg.pskFile} ]; then
             ${cfg.package}/bin/dhtdns keygen > ${cfg.pskFile}
@@ -77,6 +78,7 @@ in {
           fi
         '';
       };
+      path = [ pkgs.coreutils ];
     };
 
     systemd.services.dhtdns = {
