@@ -44,7 +44,8 @@ load = (path) ->
     node.name = fs.hostname!
   host = parsed.host or {}
   services = parsed.services or {}
-  name = host.name
+  name = host.name or node.name
+  if not name or name == "" then name = node.name
   assert type(name) == "string" and name ~= "", "config: host.name est requis"
   assert type(node.port) == "number" and node.port == math.floor(node.port) and node.port > 0 and node.port < 65536, "config: node.port invalide"
   assert type(dns.port) == "number" and dns.port == math.floor(dns.port) and dns.port > 0 and dns.port < 65536, "config: dns.port invalide"
