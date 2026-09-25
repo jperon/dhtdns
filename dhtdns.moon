@@ -178,11 +178,31 @@ selftest = ->
   bad_mac = string.rep("\0", 16)
   check "AEAD mac invalide rejeté", (crypto.aead_unlock(key, nonce, ad, ciphertext, bad_mac)) == nil
 
+  -- KAT Monocypher crypto_aead_lock (XChaCha20-Poly1305, nonce 24 octets) :
+  -- clé 00..1f, nonce 00..17, ad "DDNS\1", pt "the quick brown fox...".
+  kat_key = crypto.hex_decode "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+  kat_nonce = crypto.hex_decode "000102030405060708090a0b0c0d0e0f1011121314151617"
+  kat_ct, kat_mac = crypto.aead_lock kat_key, kat_nonce, ad, plaintext
+  kat_ok = crypto.hex_encode(kat_ct) == "eaaa6a5fe1a7e4cd586444bca425c6c82d28508597a3709b0c3a50c058dfd52d36639688201d7044b1fac9" and
+    crypto.hex_encode(kat_mac) == "da231e7daedc1402f31dab9b64060ff3"
+  check "KAT XChaCha20-Poly1305 (Monocypher)", kat_ok, crypto.hex_encode(kat_ct) .. " / " .. crypto.hex_encode(kat_mac)
+
   first = crypto.random_bytes 32
   second = crypto.random_bytes 32
   check "getrandom(32) distincts", #first == 32 and first != second
 
   if dhtmod
+    -- Vecteurs RFC 8439 validant ChaCha20 (bloc) et Poly1305 séparément.
+    rfc_key = crypto.hex_decode "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+    rfc_nonce = crypto.hex_decode "000000090000004a00000000"
+    keystream = dhtmod.chacha20 rfc_key, 1, rfc_nonce, string.rep("\0", 64)
+    check "ChaCha20 RFC 8439 §2.4.2", crypto.hex_encode(keystream) ==
+      "10f1e7e4d13b5915500fdd1fa32071c4c7d1f4c733c068030422aa9ac3d46c4ed2826446079faa0914c2d705d98b02a2b5129cd1de164eb9cbd083e8a2503c4e"
+
+    poly_key = crypto.hex_decode "85d6be7857556d337f4452fe42d506a80103808afb0db2fd4abff6af4149f51b"
+    poly_tag = dhtmod.poly1305 poly_key, "Cryptographic Forum Research Group"
+    check "Poly1305 RFC 8439 §2.6.2", crypto.hex_encode(poly_tag) == "a8061dc1305136c6c22b8baf0c0127a9"
+
     fd = dhtmod.socket_udp!
     ok, bind_err = dhtmod.bind fd, "::1", 0
     check "socket UDP + bind ::1", ok == true, bind_err and tostring(bind_err)
