@@ -39,7 +39,10 @@ parse_args = (argv = arg) ->
   name = nil
   wanted_type = 28
   verbose = false
-  if argv[i] and (argv[i] == "run" or argv[i] == "resolve" or argv[i] == "id" or argv[i] == "keygen")
+  if argv[i] and (argv[i] == "--selftest" or argv[i] == "selftest")
+    command = "selftest"
+    i += 1
+  else if argv[i] and (argv[i] == "run" or argv[i] == "resolve" or argv[i] == "id" or argv[i] == "keygen")
     command = argv[i]
     i += 1
   while i <= #argv
@@ -82,8 +85,14 @@ load_id = (cfg) ->
   value
 
 publish = (node, store_obj, cfg, id) ->
-  values = records.build host: cfg.host.name, zone: cfg.dns.zone, address: cfg.node.address,
-    origin: id, ttl: cfg.dns.ttl, services: cfg.services
+  values = records.build {
+    host: cfg.host.name
+    zone: cfg.dns.zone
+    address: cfg.node.address
+    origin: id
+    ttl: cfg.dns.ttl
+    services: cfg.services
+  }
   for key, value in pairs values
     value.ts = os.time!
     store_obj\put key, value
@@ -139,8 +148,66 @@ resolve = ->
       finish!
   loop\run!
 
+-- Vérifie les primitives critiques (crypto, aléa, socket) sans configuration.
+-- Utilisé pour valider un binaire APE : `dhtdns --selftest`.
+selftest = ->
+  passed, failed = 0, 0
+  check = (label, condition, detail) ->
+    if condition
+      passed += 1
+      io.write "  [ OK ] " .. label
+    else
+      failed += 1
+      io.write "  [FAIL] " .. label
+    io.write " — " .. detail if detail
+    io.write "\n"
+  io.write "dhtdns --selftest\n"
+
+  expected = "bddd813c634239723171ef3fee98579b94964e3bb1cb3e427262c8c068d52319"
+  actual = crypto.hex_encode(crypto.blake2b("abc", 32))
+  check "BLAKE2b-256(\"abc\")", actual == expected, actual
+
+  key = crypto.blake2b("dhtdns/selftest", 32)
+  nonce = crypto.random_bytes 24
+  ad = "DDNS\1"
+  plaintext = "the quick brown fox jumps over the lazy dog"
+  ciphertext, mac = crypto.aead_lock key, nonce, ad, plaintext
+  recovered = crypto.aead_unlock key, nonce, ad, ciphertext, mac
+  check "AEAD lock/unlock round trip", recovered == plaintext
+
+  bad_mac = string.rep("\0", 16)
+  check "AEAD mac invalide rejeté", (crypto.aead_unlock(key, nonce, ad, ciphertext, bad_mac)) == nil
+
+  first = crypto.random_bytes 32
+  second = crypto.random_bytes 32
+  check "getrandom(32) distincts", #first == 32 and first != second
+
+  if dhtmod
+    fd = dhtmod.socket_udp!
+    ok, bind_err = dhtmod.bind fd, "::1", 0
+    check "socket UDP + bind ::1", ok == true, bind_err and tostring(bind_err)
+    if ok
+      address = dhtmod.local_addr fd
+      check "adresse locale ::1", type(address) == "string" and address\match("^%[::1%]:%d+$") != nil, tostring address
+      port = address and tonumber address\match ":(%d+)$"
+      if port
+        dhtmod.sendto fd, "selftest-udp", "::1", port
+        ready = dhtmod.poll { fd }, 200
+        received = nil
+        if ready and #ready > 0
+          received = dhtmod.recvfrom fd
+        check "UDP sendto/recvfrom ::1", received == "selftest-udp", tostring received
+      dhtmod.close fd
+  else
+    check "socket UDP + bind ::1", false, "dhtmod absent (binaire Cosmo requis)"
+
+  io.write "selftest: " .. passed .. " passed, " .. failed .. " failed\n"
+  failed == 0
+
 main = ->
   parse_args!
+  if command == "selftest"
+    os.exit(selftest! and 0 or 1)
   if command == "keygen"
     print crypto.hex_encode crypto.random_bytes 32
     return
