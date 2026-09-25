@@ -14,6 +14,7 @@ let
     };
     group = { peers = cfg.peers; psk_file = cfg.pskFile; };
     dns = { listen = cfg.dnsListen; port = cfg.dnsPort; zone = cfg.zone; ttl = cfg.ttl; };
+    host = { name = cfg.hostName; };
     services = lib.filter (s: s.name != "") (lib.map (s: lib.optionalAttrs (s.target != "") { target = s.target; }
       // lib.optionalAttrs (s.instance != "") { instance = s.instance; }
       // { name = s.name; port = s.port; txt = s.txt; }) cfg.services);
@@ -28,6 +29,12 @@ in {
       example = lib.literalExpression "pkgs.dhtdns";
     };
     nodeName = lib.mkOption { type = lib.types.str; default = config.networking.hostName; };
+    hostName = lib.mkOption {
+      type = lib.types.str;
+      default = cfg.nodeName;
+      defaultText = "services.dhtdns.nodeName";
+      description = "Nom d'hôte publié (FQDN = hostName.zone).";
+    };
     ifName = lib.mkOption { type = lib.types.str; default = "tun0"; };
     listen = lib.mkOption { type = lib.types.str; default = "::"; };
     port = lib.mkOption { type = lib.types.port; default = 5354; };
