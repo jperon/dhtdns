@@ -72,6 +72,34 @@ dérivation exposant la même arborescence). La première version dépend donc d
 produit un ELF statique ordinaire, sans en-tête `MZ` d'APE ; le cosmocc
 officiel (GCC 11.2.0) le produit.
 
+## APE aarch64 et « fat » x86-64 + aarch64
+
+Le même binaire peut être construit pour aarch64 (Apple Silicon, ARM64 Linux).
+Cosmopolitan ne fournit pas de `lua.a` aarch64 : `cosmo/build-lua-aarch64.sh`
+le compile depuis `third_party/lua/` avec `aarch64-unknown-cosmo-cc`, puis
+`cosmo/build-aarch64.sh` lie un ELF aarch64 et le transforme en APE avec
+`apelink` (le chemin `cosmocc` ne produit qu'un ELF brut pour cette
+architecture) :
+
+```console
+$ cosmo/build-aarch64.sh          # -> dhtdns-aarch64.com (APE MZ)
+$ qemu-aarch64 build/cosmo-aarch64/dhtdns-aarch64.elf --selftest
+```
+
+Pour un unique fichier exécutable sur les deux architectures, `apelink`
+fusionne les deux ELF en une APE « fat » :
+
+```console
+$ cosmo/build-fat.sh              # -> dhtdns-fat.com (x86-64 + aarch64)
+```
+
+La dérivation Nix aarch64 correspondante est `cosmo.nix` avec
+`arch = "aarch64"`, exposée comme `.#cosmo-aarch64` :
+
+```console
+$ nix build .#cosmo-aarch64 --impure
+```
+
 ## Configuration
 
 Le module NixOS génère la configuration. Pour une installation manuelle, copiez

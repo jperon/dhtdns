@@ -4,6 +4,8 @@ lib/*.lua
 # Artefacts de build Cosmo/APE
 /dhtdns.com
 /dhtdns.com.dbg
+/dhtdns-aarch64.com
+/dhtdns-fat.com
 /build/
 /cosmo/build/
 embedded_sources.c
