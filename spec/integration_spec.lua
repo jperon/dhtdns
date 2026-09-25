@@ -11,7 +11,7 @@ local dns = require "lib.dns"
 
 describe("intégration DHT DNS", function()
   it("découvre AAAA et PTR via le réseau DHT", function()
-    local psk = crypto.hex_encode(crypto.random_bytes(32))
+    local psk = crypto.random_bytes(32)
     local loop = transport.new_loop()
     local id_a = crypto.hex_encode(crypto.random_bytes(20))
     local id_b = crypto.hex_encode(crypto.random_bytes(20))

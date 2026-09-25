@@ -116,6 +116,11 @@ in {
       };
     };
 
-    systemd.services.yggdrasil.wants = lib.mkForce (config.systemd.services.yggdrasil.wants or [ ]) ++ [ "dhtdns-route.service" ];
+    # Rattacher dhtdns-route au cycle de vie de yggdrasil. Définition liste
+    # simple : sous le type listOf, elle se concatène avec le `wants` posé par
+    # la config (ex. vpn_yggdrasil.nix), sans mkForce ni auto-référence.
+    # NB : l'ancienne forme « lib.mkForce (config...or []) ++ [...] » était
+    # invalide (++ sur le wrapper override, et auto-référence récursive).
+    systemd.services.yggdrasil.wants = [ "dhtdns-route.service" ];
   };
 }

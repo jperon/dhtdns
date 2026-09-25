@@ -1,5 +1,3 @@
-crypto = require "lib.crypto"
-
 response_types =
   pong: true
   nodes: true
@@ -9,10 +7,26 @@ response_types =
 valid_id = (id) ->
   type(id) == "string" and #id == 40 and (id\match "^[0-9a-f]+$") ~= nil
 
+xor_byte = (a, b) ->
+  value = 0
+  place = 1
+  for _ = 1, 8
+    value += place if a % 2 ~= b % 2
+    a = math.floor a / 2
+    b = math.floor b / 2
+    place *= 2
+  value
+
 distance = (a, b) ->
   assert valid_id(a), "identifiant invalide"
   assert valid_id(b), "identifiant invalide"
-  crypto.hex_encode crypto.xor_bytes(crypto.hex_decode(a), crypto.hex_decode(b))
+  bytes = {}
+  for i = 1, 20
+    offset = (i - 1) * 2
+    x = tonumber a\sub(offset + 1, offset + 2), 16
+    y = tonumber b\sub(offset + 1, offset + 2), 16
+    bytes[i] = string.format "%02x", xor_byte(x, y)
+  table.concat bytes
 
 xor_closer = (target, x, y) ->
   assert valid_id(target), "identifiant invalide"

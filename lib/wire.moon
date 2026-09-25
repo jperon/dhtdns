@@ -3,14 +3,14 @@ json = require "dkjson"
 
 magic = "DDNS"
 version = "\1"
-nonce_size = 12
-tag_size = 16
+nonce_size = 24
+mac_size = 16
 max_clock_skew = 300
 replay_capacity = 4096
 
 new_session = (psk_bin) ->
-  enc_key = crypto.hkdf_sha256 psk_bin, magic, "dhtdns/v1/enc", 32
-  mac_key = crypto.hkdf_sha256 psk_bin, magic, "dhtdns/v1/mac", 32
+  assert #psk_bin == 32, "PSK doit faire 32 octets"
+  session_key = crypto.blake2b_keyed psk_bin, "dhtdns/v1/session", 32
   seen_nonces = {}
   nonce_order = {}
   next_nonce = 1
@@ -29,25 +29,23 @@ new_session = (psk_bin) ->
     payload.ts = payload.ts or os.time!
     plaintext = assert json.encode(payload)
     nonce = crypto.random_bytes nonce_size
-    ciphertext = crypto.xor_bytes plaintext, crypto.keystream(enc_key, nonce, #plaintext)
-    prefix = magic .. version .. nonce
-    tag = crypto.hmac_sha256(mac_key, prefix .. ciphertext)\sub(1, tag_size)
-    prefix .. ciphertext .. tag
+    ad = magic .. version
+    ciphertext, mac = crypto.aead_lock session_key, nonce, ad, plaintext
+    ad .. nonce .. ciphertext .. mac
 
   open = (frame) =>
-    return nil, "trame tronquée" if type(frame) ~= "string" or #frame < 5 + nonce_size + tag_size
+    return nil, "trame tronquée" if type(frame) ~= "string" or #frame < 5 + nonce_size + mac_size
     return nil, "magic invalide" unless frame\sub(1, 4) == magic
     return nil, "version invalide" unless frame\sub(5, 5) == version
 
-    prefix = frame\sub(1, 5 + nonce_size)
+    ad = frame\sub(1, 5)
     nonce = frame\sub(6, 5 + nonce_size)
-    ciphertext = frame\sub(6 + nonce_size, #frame - tag_size)
-    received_tag = frame\sub(#frame - tag_size + 1)
-    expected_tag = crypto.hmac_sha256(mac_key, prefix .. ciphertext)\sub(1, tag_size)
-    return nil, "tag invalide" unless crypto.constant_time_eq received_tag, expected_tag
+    ciphertext = frame\sub(6 + nonce_size, #frame - mac_size)
+    received_mac = frame\sub(#frame - mac_size + 1)
     return nil, "rejeu" if seen_nonces[nonce]
 
-    plaintext = crypto.xor_bytes ciphertext, crypto.keystream(enc_key, nonce, #ciphertext)
+    plaintext = crypto.aead_unlock session_key, nonce, ad, ciphertext, received_mac
+    return nil, "mac invalide" unless plaintext
     payload, _, decode_error = json.decode plaintext
     return nil, "json invalide" if decode_error or type(payload) ~= "table"
     return nil, "horodatage" if type(payload.ts) ~= "number" or math.abs(os.time! - payload.ts) > max_clock_skew

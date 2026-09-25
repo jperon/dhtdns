@@ -87,7 +87,7 @@ local et répond aux requêtes DNS sur le socket configuré.
 ## Architecture
 
 - `dhtdns.moon` : CLI, publication et boucle du daemon.
-- `lib/crypto.moon` : SHA-256, HMAC, HKDF et FFI OpenSSL.
+- `lib/crypto.moon` : BLAKE2b, XChaCha20-Poly1305 et Monocypher via FFI.
 - `lib/wire.moon` : authentification, chiffrement et anti-rejeu.
 - `lib/dht.moon` : table de routage et RPC Kademlia.
 - `lib/store.moon` : stockage local avec TTL et persistance atomique.
@@ -99,11 +99,11 @@ local et répond aux requêtes DNS sur le socket configuré.
 ## Sécurité
 
 La PSK de groupe n'est jamais placée dans le store Nix : le module utilise
-`/var/lib/dhtdns/psk`. Chaque trame est authentifiée par HMAC-SHA256 avant
- déchiffrement, et son contenu est protégé par un flux dérivé avec HKDF. Les
-horodatages hors d'une fenêtre de cinq minutes et les nonces déjà vus sont
-rejetés. Le fichier de PSK doit être protégé par des permissions restrictives et
-la clé doit être partagée uniquement entre les membres autorisés.
+`/var/lib/dhtdns/psk`. Chaque trame utilise XChaCha20-Poly1305 avec une clé
+de session dérivée par BLAKE2b keyed. Les horodatages hors d'une fenêtre de
+cinq minutes et les nonces déjà vus sont rejetés. Le fichier de PSK doit être
+protégé par des permissions restrictives et la clé doit être partagée
+uniquement entre les membres autorisés.
 
 ## Limites connues
 

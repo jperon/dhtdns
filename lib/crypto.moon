@@ -1,119 +1,158 @@
--- lib/crypto.moon — primitives cryptographiques via FFI libcrypto (OpenSSL 3)
--- Charge la bibliothèque dans l'ordre : DHTDNS_LIBCRYPTO, crypto, libcrypto.so.3,
--- puis repli sur des chemins absolus usuels (NixOS) et un scan du store Nix.
+-- lib/crypto.moon — primitives cryptographiques via FFI (Monocypher)
+-- Charge la bibliothèque dans l'ordre : DHTDNS_LIBMONOCYPHER, "monocypher",
+-- "libmonocypher.so", puis scan du store Nix pour les chemins absolus.
 
 ffi = require "ffi"
 
-ffi.cdef [[
-const void *EVP_sha256(void);
-unsigned char *SHA256(const unsigned char *d, size_t n, unsigned char *md);
-unsigned char *HMAC(const void *evp_md, const void *key, int key_len,
-                    const unsigned char *d, size_t n,
-                    unsigned char *md, unsigned int *md_len);
-int RAND_bytes(unsigned char *buf, int num);
+ffi.cdef[[
+typedef struct {
+  uint64_t hash[8];
+  uint64_t input_offset[2];
+  uint64_t input[16];
+  size_t input_idx;
+  size_t hash_size;
+} crypto_blake2b_ctx;
+
+typedef struct {
+  uint64_t counter;
+  uint8_t key[32];
+  uint8_t nonce[8];
+} crypto_aead_ctx;
+
+void crypto_blake2b(uint8_t *hash, size_t hash_size,
+                    const uint8_t *message, size_t message_size);
+void crypto_blake2b_keyed(uint8_t *hash, size_t hash_size,
+                          const uint8_t *key, size_t key_size,
+                          const uint8_t *message, size_t message_size);
+void crypto_blake2b_init(crypto_blake2b_ctx *ctx, size_t hash_size);
+void crypto_blake2b_keyed_init(crypto_blake2b_ctx *ctx, size_t hash_size,
+                               const uint8_t *key, size_t key_size);
+void crypto_blake2b_update(crypto_blake2b_ctx *ctx,
+                           const uint8_t *message, size_t message_size);
+void crypto_blake2b_final(crypto_blake2b_ctx *ctx, uint8_t *hash);
+void crypto_aead_lock(uint8_t *cipher_text, uint8_t mac[16],
+                      const uint8_t key[32], const uint8_t nonce[24],
+                      const uint8_t *ad, size_t ad_size,
+                      const uint8_t *plain_text, size_t text_size);
+int crypto_aead_unlock(uint8_t *plain_text, const uint8_t mac[16],
+                       const uint8_t key[32], const uint8_t nonce[24],
+                       const uint8_t *ad, size_t ad_size,
+                       const uint8_t *cipher_text, size_t text_size);
+int crypto_verify16(const uint8_t a[16], const uint8_t b[16]);
+int crypto_verify32(const uint8_t a[32], const uint8_t b[32]);
+int crypto_verify64(const uint8_t a[64], const uint8_t b[64]);
+void crypto_wipe(void *secret, size_t size);
 ]]
 
-nix_store_libcrypto = ->
-  -- Chemins candidats libcrypto.so.3 dans le store Nix (s'il existe).
-  p = io.popen "ls -d /nix/store/*openssl*/lib/libcrypto.so.3 2>/dev/null"
+-- getrandom(2) sur x86_64 (appel système, pas de dépendance libcrypto)
+ffi.cdef "long syscall(long number, ...);"
+
+nix_store_monocypher = ->
+  -- Chemins candidats libmonocypher.so dans le store Nix (s'il existe).
+  p = io.popen "ls -d /nix/store/*monocypher*/lib/libmonocypher.so 2>/dev/null"
   return {} unless p
   paths = [line\gsub("%s+$", "") for line in p\lines!]
   p\close!
   paths
 
-locate_libcrypto = ->
-  -- Ordre imposé par la spec : DHTDNS_LIBCRYPTO, "crypto", "libcrypto.so.3".
+locate_libmonocypher = ->
+  -- Ordre imposé par la spec : DHTDNS_LIBMONOCYPHER, "monocypher", "libmonocypher.so".
   names = {}
-  env = os.getenv "DHTDNS_LIBCRYPTO"
+  env = os.getenv "DHTDNS_LIBMONOCYPHER"
   table.insert names, env if env
-  table.insert names, "crypto"
-  table.insert names, "libcrypto.so.3"
+  table.insert names, "monocypher"
+  table.insert names, "libmonocypher.so"
   for name in *names
     local ok, lib
     ok, lib = pcall ffi.load, name
     return lib, name if ok
   -- Repli : chemins absolus usuels, puis scan du store Nix.
   for path in *{
-    "/usr/lib/libcrypto.so.3"
-    "/usr/lib64/libcrypto.so.3"
-    "/lib/libcrypto.so.3"
-    "/lib64/libcrypto.so.3"
+    "/usr/lib/libmonocypher.so"
+    "/usr/lib64/libmonocypher.so"
+    "/lib/libmonocypher.so"
+    "/lib64/libmonocypher.so"
   }
     local ok, lib
     ok, lib = pcall ffi.load, path
     return lib, path if ok
-  for path in *nix_store_libcrypto!
+  for path in *nix_store_monocypher!
     local ok, lib
     ok, lib = pcall ffi.load, path
     return lib, path if ok
-  error "libcrypto introuvable (essayez DHTDNS_LIBCRYPTO=<chemin>)"
+  local ok, lib
+  ok, lib = pcall ffi.load, nil
+  return lib, "embedded" if ok
+  error "libmonocypher introuvable (essayez DHTDNS_LIBMONOCYPHER=<chemin>)"
 
-lib, libname = locate_libcrypto!
+lib, libname = locate_libmonocypher!
 
--- Handle du digest SHA-256 (stables en OpenSSL 3).
-evp_sha256_md = lib.EVP_sha256!
+blake2b = (s, out_len = 32) ->
+  assert type(s) == "string", "blake2b : entrée chaîne requise"
+  assert out_len >= 1 and out_len <= 64, "blake2b : sortie 1-64 octets"
+  buf = ffi.new "uint8_t[?]", out_len
+  lib.crypto_blake2b buf, out_len, s, #s
+  ffi.string buf, out_len
 
-u32be = (n) ->
-  -- Entier 32 bits non signé en big-endian (compteur de bloc keystream).
-  string.char math.floor(n / 0x1000000) % 256,
-              math.floor(n / 0x10000) % 256,
-              math.floor(n / 0x100) % 256,
-              n % 256
+blake2b_keyed = (key, s, out_len = 32) ->
+  assert type(key) == "string", "blake2b_keyed : clé chaîne requise"
+  assert type(s) == "string", "blake2b_keyed : message chaîne requise"
+  assert out_len >= 1 and out_len <= 64, "blake2b_keyed : sortie 1-64 octets"
+  buf = ffi.new "uint8_t[?]", out_len
+  lib.crypto_blake2b_keyed buf, out_len, key, #key, s, #s
+  ffi.string buf, out_len
 
-sha256 = (s) ->
-  md = ffi.new "unsigned char[32]"
-  lib.SHA256 s, #s, md
-  ffi.string md, 32
+aead_lock = (key, nonce, ad, plaintext) ->
+  assert #key == 32, "aead_lock : clé 32 octets requise"
+  assert #nonce == 24, "aead_lock : nonce 24 octets requis"
+  ciphertext = ffi.new("uint8_t[?]", #plaintext)
+  mac = ffi.new("uint8_t[16]")
+  lib.crypto_aead_lock ciphertext, mac, key, nonce, ad, #ad, plaintext, #plaintext
+  ffi.string(ciphertext, #plaintext), ffi.string(mac, 16)
 
-hmac_sha256 = (key, msg) ->
-  md = ffi.new "unsigned char[32]"
-  md_len = ffi.new "unsigned int[1]"
-  md_len[0] = 32
-  lib.HMAC evp_sha256_md, key, #key, msg, #msg, md, md_len
-  ffi.string md, md_len[0]
-
-hkdf_sha256 = (ikm, salt, info, length) ->
-  -- RFC 5869 : Extract = HMAC(salt, ikm), Expand = chaîne de blocs HMAC(PRK, T|info|i).
-  prk = hmac_sha256 salt, ikm
-  blocks = {}
-  t = ""
-  i = 1
-  while #t < length
-    t = hmac_sha256 prk, (t .. info .. u32be i)
-    table.insert blocks, t
-    i += 1
-  (table.concat blocks)\sub 1, length
-
-xor_bytes = (a, b) ->
-  assert #a == #b, "xor_bytes : longueurs différentes"
-  out = [string.char bit.bxor(string.byte(a, i), string.byte(b, i)) for i = 1, #a]
-  table.concat out
-
-keystream = (enc_key, nonce, length) ->
-  -- blocs HMAC-SHA256(enc_key, nonce || u32be(i)), concaténés puis tronqués.
-  out = {}
-  n = 0
-  i = 0
-  while n < length
-    block = hmac_sha256 enc_key, (nonce .. u32be i)
-    take = math.min #block, length - n
-    table.insert out, block\sub(1, take)
-    n += take
-    i += 1
-  table.concat out
+aead_unlock = (key, nonce, ad, ciphertext, mac16) ->
+  assert #key == 32, "aead_unlock : clé 32 octets requise"
+  assert #nonce == 24, "aead_unlock : nonce 24 octets requis"
+  assert #mac16 == 16, "aead_unlock : mac 16 octets requis"
+  plaintext = ffi.new("uint8_t[?]", #ciphertext)
+  ok = lib.crypto_aead_unlock plaintext, mac16, key, nonce, ad, #ad, ciphertext, #ciphertext
+  if ok == 0
+    ffi.string(plaintext, #ciphertext)
+  else
+    nil
 
 constant_time_eq = (a, b) ->
   return false if #a != #b
-  diff = 0
-  for i = 1, #a
-    diff = bit.bor diff, bit.bxor(string.byte(a, i), string.byte(b, i))
-  diff == 0
+  if #a == 16
+    return lib.crypto_verify16(a, b) == 0
+  elseif #a == 32
+    return lib.crypto_verify32(a, b) == 0
+  elseif #a == 64
+    return lib.crypto_verify64(a, b) == 0
+  else
+    diff = 0
+    for i = 1, #a
+      diff += math.abs(string.byte(a, i) - string.byte(b, i))
+    diff == 0
 
 random_bytes = (n) ->
-  buf = ffi.new "unsigned char[?]", n
-  ok = lib.RAND_bytes buf, n
-  assert ok == 1, "RAND_bytes a échoué"
-  ffi.string buf, n
+  return "" if n == 0
+  buf = ffi.new("uint8_t[?]", n)
+  filled = 0
+  while filled < n
+    result = ffi.C.syscall(318, ffi.cast("void*", buf + filled), n - filled, 0)
+    if result < 0
+      f = io.open "/dev/urandom", "rb"
+      assert f, "random_bytes : impossible d'ouvrir /dev/urandom"
+      while filled < n
+        chunk = f\read(n - filled)
+        assert chunk and #chunk > 0, "random_bytes : échec de lecture"
+        ffi.copy(buf + filled, chunk, #chunk)
+        filled += #chunk
+      f\close!
+      break
+    filled += tonumber(result)
+  ffi.string(buf, n)
 
 hex_encode = (bin) ->
   (bin\gsub ".", (c) -> string.format "%02x", string.byte c)
@@ -123,14 +162,20 @@ hex_decode = (hex) ->
   out = [string.char(tonumber(hex\sub(i, i + 1), 16)) for i = 1, #hex, 2]
   table.concat out
 
+wipe = (s) ->
+  buf = ffi.new("uint8_t[?]", #s)
+  ffi.copy(buf, s, #s)
+  lib.crypto_wipe(buf, #s)
+  nil
+
 {
-  :sha256
-  :hmac_sha256
-  :hkdf_sha256
-  :xor_bytes
-  :keystream
+  :blake2b
+  :blake2b_keyed
+  :aead_lock
+  :aead_unlock
   :constant_time_eq
   :random_bytes
   :hex_encode
   :hex_decode
+  :wipe
 }

@@ -40,7 +40,7 @@ dhtdns/
   dhtdns.moon            # CLI + daemon
   config.example.toml
   lib/
-    crypto.moon          # SHA-256, HMAC-SHA256, HKDF, flux, aléa
+    crypto.moon          # BLAKE2b, ChaCha20-Poly1305 (Monocypher), aléa
     toml.moon            # parseur TOML minimal
     wire.moon            # trames PSK (auth + chiffrement) + messages JSON
     records.moon         # modèle d'enregistrements + DNS-SD
@@ -53,8 +53,10 @@ dhtdns/
     config.moon          # chargement/validation de la config TOML
   spec/                  # tests busted
   default.nix            # dérivation Nix
+  static.nix             # binaire statique (musl, x86_64-linux)
+  launcher.c             # lanceur C du binaire statique
   module.nix             # module NixOS services.dhtdns
-  flake.nix              # packages.default + nixosModules.default
+  flake.nix              # packages.default + packages.static + nixosModules.default
   README.md
 ```
 
@@ -63,45 +65,74 @@ dhtdns/
 - **node_id** : 20 octets (160 bits) représentés en hexadécimal minuscule
   (40 caractères). Persistant dans `id_file` (généré aléatoirement au premier
   démarrage).
-- **key DHT** : `SHA-256` (32 octets) du nom pleinement qualifié en
-  minuscules, encodé hex (64 caractères). Ex. `sha256("peron.y")`.
+- **key DHT** : `BLAKE2b-256` (32 octets) du nom pleinement qualifié en
+  minuscules, encodé hex (64 caractères). Ex. `blake2b("peron.y")`.
 - **adresse** : chaîne `"[<ipv6>]:<port>"` (IPv6 toujours entre crochets).
 - **psk** : 32 octets, fourni en hex (64 caractères) ou lu depuis un fichier.
 
 ## 4. crypto.moon
 
-Implémenté en FFI vers `libcrypto` (OpenSSL 3). Le module tente de charger la
-bibliothèque dans cet ordre : variable d'environnement `DHTDNS_LIBCRYPTO`,
-puis `crypto`, puis `libcrypto.so.3`. Fonctions C nécessaires (toutes stables
-en OpenSSL 3) :
+Implémenté en FFI vers **Monocypher** (`libmonocypher`, une bibliothèque
+cryptographique minimaliste, sans dépendance, conçue pour l'embarqué et le
+liaison statique). Le module charge la lib dans cet ordre : variable
+d'environnement `DHTDNS_LIBMONOCYPHER`, puis `monocypher`, puis
+`libmonocypher.so`. Pas d'OpenSSL, pas de SHA-256/HMAC maison : l'AEAD
+ChaCha20-Poly1305 remplace le chiffrement XOR et le tag HMAC, et BLAKE2b
+remplace SHA-256.
+
+Fonctions C utilisées (`monocypher.h`) :
 
 ```c
-const EVP_MD *EVP_sha256(void);
-unsigned char *SHA256(const unsigned char *d, size_t n, unsigned char *md);
-unsigned char *HMAC(const EVP_MD *evp_md, const void *key, int key_len,
-                    const unsigned char *d, size_t n,
-                    unsigned char *md, unsigned int *md_len);
-int RAND_bytes(unsigned char *buf, int num);
+void crypto_blake2b(uint8_t *hash, size_t hash_size,
+                    const uint8_t *message, size_t message_size);
+void crypto_blake2b_keyed(uint8_t *hash, size_t hash_size,
+                          const uint8_t *key, size_t key_size,
+                          const uint8_t *message, size_t message_size);
+void crypto_blake2b_init(crypto_blake2b_ctx *ctx, size_t hash_size);
+void crypto_blake2b_keyed_init(crypto_blake2b_ctx *ctx, size_t hash_size,
+                               const uint8_t *key, size_t key_size);
+void crypto_blake2b_update(crypto_blake2b_ctx *ctx,
+                           const uint8_t *message, size_t message_size);
+void crypto_blake2b_final(crypto_blake2b_ctx *ctx, uint8_t *hash);
+
+void crypto_aead_lock(uint8_t *cipher_text, uint8_t mac[16],
+                      const uint8_t key[32], const uint8_t nonce[24],
+                      const uint8_t *ad, size_t ad_size,
+                      const uint8_t *plain_text, size_t text_size);
+int  crypto_aead_unlock(uint8_t *plain_text, const uint8_t mac[16],
+                        const uint8_t key[32], const uint8_t nonce[24],
+                        const uint8_t *ad, size_t ad_size,
+                        const uint8_t *cipher_text, size_t text_size);
+
+int  crypto_verify16(const uint8_t a[16], const uint8_t b[16]);
+int  crypto_verify32(const uint8_t a[32], const uint8_t b[32]);
+void crypto_wipe(void *secret, size_t size);
 ```
 
 Interface Lua :
 
 ```
-sha256(s) -> string(32)
-hmac_sha256(key, msg) -> string(32)
-hkdf_sha256(ikm, salt, info, length) -> string   -- Extract+Expand RFC 5869
-xor_bytes(a, b) -> string                        -- longueurs égales
-keystream(enc_key, nonce, length) -> string      -- blocs HMAC-SHA256(enc_key, nonce||u32be(i))
-constant_time_eq(a, b) -> bool
-random_bytes(n) -> string
+blake2b(s, out_len = 32) -> string(out_len)
+blake2b_keyed(key, s, out_len = 32) -> string(out_len)   -- MAC (style HMAC)
+aead_lock(key, nonce, ad, plaintext) -> ciphertext, mac16
+aead_unlock(key, nonce, ad, ciphertext, mac16) -> plaintext | nil
+constant_time_eq(a, b) -> bool          -- via crypto_verify*
+random_bytes(n) -> string               -- getrandom(2) / /dev/urandom via FFI
 hex_encode(bin) -> string
 hex_decode(hex) -> string
 ```
 
-Vecteurs de test obligatoires (RFC) : SHA-256("abc") =
-`ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad` ;
-HMAC-SHA256 clé "key", msg "The quick brown fox jumps over the lazy dog" =
-`f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8`.
+NB : Monocypher ne fournit pas de RNG. `random_bytes` utilise l'appel système
+`getrandom(2)` (repli lecture de `/dev/urandom`), sans libcrypto.
+
+Vecteurs de test obligatoires :
+- BLAKE2b-512("abc") =
+  `ba80a53f981c4d0d6a2797b69f12f6e94c212f14685ac4b74b12bb6fdbffa2d1`
+  `7d87c5392aab792dc252d5de4533cc9518d38aa8dbf1925ab92386edd4009923` ;
+- BLAKE2b-256("") =
+  `0e5751c026e543b2e8ab2eb06099daa1d1e5df47778f7787faab45cdf12fe3a8` ;
+- AEAD ChaCha20-Poly1305 : aller-retour `crypto_aead_lock`/`unlock` d'un
+  message avec AD, et rejet si le mac ou l'AD est altéré.
 
 ## 5. toml.moon
 
@@ -124,18 +155,20 @@ Toute datagramme DHT est une trame binaire :
 ```
 0  : magic "DDNS"            (4 octets)
 4  : version 0x01            (1 octet)
-5  : nonce aléatoire         (12 octets)
-17 : ciphertext              (N octets)
-17+N : tag                   (16 octets)
+5  : nonce aléatoire         (24 octets)   -- nonce XChaCha20 (crypto_aead_init_x)
+29 : ciphertext              (N octets)
+29+N : mac                   (16 octets)   -- Poly1305
 ```
 
-Dérivation des clés (RFC 5869 via `hkdf_sha256`) :
-`enc_key = HKDF(psk, salt="DDNS", info="dhtdns/v1/enc", 32)` ;
-`mac_key = HKDF(psk, salt="DDNS", info="dhtdns/v1/mac", 32)`.
+Chiffrement authentifié : `crypto_aead_lock` (XChaCha20-Poly1305) avec
+`ad = magic||version` et le nonce de 24 octets ; `crypto_aead_unlock` renvoie
+une erreur si le mac ou l'AD est altéré (vérification en temps constant
+interne). Cela remplace le XOR et le tag HMAC maison : confidentialité
+authentifiée, nonce long (pas de réutilisation risquée).
 
-Chiffrement : `ciphertext = plaintext XOR keystream(enc_key, nonce, #plaintext)`.
-Tag : `HMAC-SHA256(mac_key, magic||version||nonce||ciphertext)[1..16]`.
-Le déchiffrement vérifie le tag en temps constant avant toute utilisation.
+Clé de session : `session_key = blake2b_keyed(psk, "dhtdns/v1/session", 32)`
+(style KDF keyed-BLAKE2b).
+
 Anti-rejeu : le payload JSON contient `ts` (secondes Unix) ; rejeter si
 `|now - ts| > 300`, et mémoriser les nonces vus (LRU de 4096).
 
@@ -355,9 +388,9 @@ bout en bout.
 
 `default.nix` : dérivation appelable par `callPackage`, exposant
 `bin/dhtdns`. S'appuie sur `luajitPackages.moonscript` (fournit `moonj`),
-`dkjson`, `lfs` et `openssl` (pour `DHTDNS_LIBCRYPTO`). Le wrapper exporte
-`DHTDNS_LIBCRYPTO=${openssl.out}/lib/libcrypto.so` et un `LUA_PATH` couvrant
-les dépendances, puis exécute `moonj <src>/dhtdns.moon`.
+`dkjson`, `lfs` et `monocypher`. Le wrapper exporte
+`DHTDNS_LIBMONOCYPHER=${monocypher}/lib/libmonocypher.so` et un `LUA_PATH`
+couvrant les dépendances, puis exécute `moonj <src>/dhtdns.moon`.
 
 `module.nix` : module NixOS `services.dhtdns` :
 
@@ -382,3 +415,32 @@ les dépendances, puis exécute `moonj <src>/dhtdns.moon`.
 - importer `inputs.dhtdns.nixosModules.default` et retirer
   `./network/dns_yggdrasil.nix` (four-word-dns désactivé, remplacé) ;
 - configurer `services.dhtdns` avec les peers et services voulus.
+
+## 21. Binaire statique (packages.static)
+
+Cible `packages.${system}.static` (x86_64-linux uniquement pour l'instant) :
+un exécutable ELF **entièrement statique** (musl), sans dépendance à Nix ni à
+des bibliothèques partagées au moment de l'exécution.
+
+Principe :
+- les `.moon` sont **précompilés en `.lua`** à la construction (`moonc`), puis
+  transformés en un fichier C `embedded_sources.c` contenant un tableau de
+  `{nom, source}` (via un petit script shell/awk, pas de Python) ;
+- `launcher.c` : petit programme C qui initialise un état LuaJIT, préinstalle
+  un chargeur `package.preload` pour chaque module embarqué (et le module
+  `moonscript`/l'init), expose `arg`, et appelle `dhtdns.main()` (la CLI) ;
+- liaison statique : `libluajit-5.1.a` (LuaJIT compilé pour musl) +
+  `libmonocypher.a` + libc musl, avec `-static -static-libgcc`.
+  LuaJIT est construit avec `enableStatic = true` (la variante `pkgsMusl`
+  expose `libluajit-5.1.a`).
+- Le RNG utilise `getrandom(2)` (dans la libc statique) : aucune dépendance
+  externe.
+
+Contraintes :
+- ne doit PAS embarquer OpenSSL : le remplacement Monocypher (section 4)
+  rend le binaire nettement plus petit et supprime toute la chaîne OpenSSL ;
+- vérifier `file`/`ldd` : le binaire doit être « statically linked » ;
+- vérifier qu'il fonctionne sur une machine sans Nix : `keygen` et une
+  résolution locale (deux nœuds sur `::1`) doivent passer.
+- `flake.nix` : `packages.${system}.static` (uniquement si
+  `system == "x86_64-linux"`), et `default` reste le paquet Nix classique.

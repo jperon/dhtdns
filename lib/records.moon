@@ -6,7 +6,7 @@ ffi.cdef [[ int inet_pton(int af, const char *src, void *dst); ]]
 u16 = (n) -> string.char math.floor(n / 256) % 256, n % 256
 u32 = (n) -> string.char math.floor(n / 16777216) % 256, math.floor(n / 65536) % 256, math.floor(n / 256) % 256, n % 256
 
-key = (name) -> crypto.hex_encode crypto.sha256 (string.lower name)
+key = (name) -> crypto.hex_encode crypto.blake2b (string.lower name)
 encode_aaaa = (address) ->
   out = ffi.new "unsigned char[16]"
   assert ffi.C.inet_pton(10, address, out) == 1, "adresse IPv6 invalide"

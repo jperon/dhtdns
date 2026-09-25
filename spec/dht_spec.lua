@@ -101,7 +101,7 @@ describe("dht", function()
     a:add_contact(a.id, a.addr)
     b:add_contact(a.id, a.addr)
     b:add_contact(b.id, b.addr)
-    local key = crypto.hex_encode(crypto.sha256 "example")
+    local key = crypto.hex_encode(crypto.blake2b "example")
     local seen = {}
     loop:add_timer(0, function()
       a:ping(b.addr, function(response)
@@ -139,7 +139,7 @@ describe("dht", function()
     b:add_contact(a.id, a.addr)
     b:add_contact(c.id, c.addr)
     c:add_contact(b.id, b.addr)
-    local key = crypto.hex_encode(crypto.sha256 "iterative")
+    local key = crypto.hex_encode(crypto.blake2b "iterative")
     local value = { kind = "rrset", seq = 1 }
     local got
     loop:add_timer(0, function()
