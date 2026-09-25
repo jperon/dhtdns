@@ -1,6 +1,14 @@
 # Compilation MoonScript -> Lua (jamais commité)
 lib/*.lua
 
+# Artefacts de build Cosmo/APE
+/dhtdns.com
+/dhtdns.com.dbg
+/build/
+/cosmo/build/
+embedded_sources.c
+embedded_sources.h
+
 # Artefacts et état local
 *.log
 node.id
