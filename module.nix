@@ -28,7 +28,8 @@ in {
       description = ''
         Implémentation lancée par le service : `"cosmo"` (APE Cosmopolitan
         x86_64 auto-contenu, `pkgs.dhtdns-cosmo`) ou `"static"` (binaire
-        musl, `pkgs.dhtdns`). Sans effet si `package` est fixé explicitement.
+        musl auto-contenu, `pkgs.dhtdns-static`). Sans effet si `package`
+        est fixé explicitement.
       '';
     };
     package = lib.mkOption {
@@ -36,16 +37,18 @@ in {
       default =
         if cfg.variant == "cosmo"
         then (pkgs.dhtdns-cosmo or pkgs.dhtdns)
-        else pkgs.dhtdns;
+        else (pkgs.dhtdns-static or pkgs.dhtdns);
       defaultText = lib.literalExpression ''
-        if variant == "cosmo" then pkgs.dhtdns-cosmo else pkgs.dhtdns
+        if variant == "cosmo" then pkgs.dhtdns-cosmo else pkgs.dhtdns-static
       '';
       example = lib.literalExpression "pkgs.dhtdns-cosmo";
       description = ''
         Paquet dhtdns à utiliser. `pkgs.dhtdns-cosmo` (APE Cosmopolitan
-        x86_64) et `pkgs.dhtdns` (musl statique) sont fournis par l'overlay
-        du flake dhtdns ; `pkgs.dhtdns-cosmo` retombe sur `pkgs.dhtdns` si
-        l'overlay ne l'expose pas.
+        x86_64), `pkgs.dhtdns-static` (musl statique) et `pkgs.dhtdns`
+        (historique, LuaJIT + Monocypher dynamique) sont fournis par
+        l'overlay du flake dhtdns. `pkgs.dhtdns-cosmo` et
+        `pkgs.dhtdns-static` retombent sur `pkgs.dhtdns` si l'overlay ne les
+        expose pas.
       '';
     };
     nodeName = lib.mkOption { type = lib.types.str; default = config.networking.hostName; };

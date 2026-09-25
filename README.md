@@ -141,17 +141,18 @@ revenir au binaire statique musl :
 ```nix
 services.dhtdns = {
   enable = true;
-  variant = "static";          # ou explicitement :
-  # package = pkgs.dhtdns;     # musl statique
-  # package = pkgs.dhtdns-cosmo;  # APE x86_64 (défaut)
+  variant = "static";              # binaire musl statique (pkgs.dhtdns-static)
+  # package = pkgs.dhtdns-cosmo;   # APE x86_64 (défaut de variant = "cosmo")
+  # package = pkgs.dhtdns;         # ancien paquet LuaJIT + Monocypher dynamique
 };
 ```
 
-Les paquets `pkgs.dhtdns` (musl), `pkgs.dhtdns-static`, `pkgs.dhtdns-cosmo`,
-`pkgs.dhtdns-cosmo-aarch64` et `pkgs.dhtdns-cosmo-fat` sont fournis par
-`inputs.dhtdns.overlays.default`. Une configuration sans cet overlay garde
-`pkgs.dhtdns` (le repli est automatique si `pkgs.dhtdns-cosmo` est absent).
-L'option `package` reste prioritaire sur `variant`.
+Les paquets `pkgs.dhtdns` (LuaJIT + Monocypher dynamique, historique),
+`pkgs.dhtdns-static`, `pkgs.dhtdns-cosmo`, `pkgs.dhtdns-cosmo-aarch64` et
+`pkgs.dhtdns-cosmo-fat` sont fournis par `inputs.dhtdns.overlays.default`. Une
+configuration sans cet overlay garde `pkgs.dhtdns` (le repli est automatique
+si `pkgs.dhtdns-cosmo`/`pkgs.dhtdns-static` sont absents). L'option
+`package` reste prioritaire sur `variant`.
 
 ## Configuration
 
