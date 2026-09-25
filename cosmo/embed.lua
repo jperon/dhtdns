@@ -2,23 +2,43 @@
 -- autonome (tableau `embedded_modules`) pour le launcher Cosmo.
 --
 -- Usage : lua cosmo/embed.lua OUTPUT.c OUTPUT.h LIST
---   LIST : une ligne `nom_module=chemin.lua` par module à embarquer. Le nom est
+--   LIST : une ligne `nom_module=chemin` par module à embarquer. Le nom est
 --   celui utilisé par `require` (ex. `lib.crypto`, `json`, `bit`, `dhtdns`).
 --
--- Pas de dépendance Python : uniquement l'interpréteur Lua (system) ou le
--- launcher lui-même à l'étape 2.
+-- Si le chemin se termine par `.moon`, la source est d'abord précompilée en
+-- Lua via `moonc -p` (exécutable surchargeable par la variable d'environnement
+-- MOONC). Sinon le fichier est embarqué tel quel. Ceci permet de n'avoir
+-- qu'une seule étape d'embedding, que les sources soient en MoonScript ou en
+-- Lua, sans dépendance à Python.
 local output_c = assert(arg[1], "usage: embed.lua OUTPUT.c OUTPUT.h LIST")
 local output_h = assert(arg[2], "usage: embed.lua OUTPUT.c OUTPUT.h LIST")
 local list_path = assert(arg[3], "usage: embed.lua OUTPUT.c OUTPUT.h LIST")
-local modules = {}
 
+local moonc = os.getenv("MOONC") or "moonc"
+
+-- Lit une source : précompile les .moon, lit les autres tels quels.
+local function read_source(name, path)
+  if path:match("%.moon$") then
+    assert(not path:find("'", 1, true), "chemin avec apostrophe non supporté : " .. path)
+    local command = string.format("%s -p '%s'", moonc, path)
+    local pipe = assert(io.popen(command, "r"), "cannot run moonc: " .. command)
+    local data = pipe:read("*a")
+    local ok, why, code = pipe:close()
+    assert(ok, string.format("moonc a échoué pour %s (%s) : %s", name, path, tostring(code)))
+    return data
+  end
+  local file = assert(io.open(path, "rb"), "cannot open " .. path)
+  local data = file:read("*a")
+  file:close()
+  return data
+end
+
+local modules = {}
 for line in io.lines(list_path) do
   if line ~= "" and line:sub(1, 1) ~= "#" then
     local name, path = line:match("^([^=]+)=(.*)$")
     assert(name and path, "invalid module entry: " .. line)
-    local file = assert(io.open(path, "rb"), "cannot open " .. path)
-    modules[#modules + 1] = { name = name, data = file:read("*a") }
-    file:close()
+    modules[#modules + 1] = { name = name, data = read_source(name, path) }
   end
 end
 
@@ -55,3 +75,5 @@ h:write("extern const struct embedded_module embedded_modules[];\n")
 h:write("extern const unsigned long embedded_modules_count;\n\n")
 h:write("#endif\n")
 h:close()
+
+io.stderr:write(string.format("wrote %s and %s (%d modules)\n", output_c, output_h, #modules))

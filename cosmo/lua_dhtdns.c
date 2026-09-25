@@ -13,16 +13,9 @@
 #include <lua.h>
 #include <lualib.h>
 
+#include "embedded_sources.h"
+
 extern int luaopen_dhtmod(lua_State *L);
-
-struct embedded_module {
-  const char *name;
-  const unsigned char *data;
-  unsigned long size;
-};
-
-extern const struct embedded_module embedded_modules[];
-extern const unsigned long embedded_modules_count;
 
 static int load_embedded_module(lua_State *L) {
   lua_Integer index = lua_tointeger(L, lua_upvalueindex(1));
