@@ -37,6 +37,14 @@ $ nix build
 $ ./result/bin/dhtdns keygen
 ```
 
+Le binaire statique `x86_64-linux` embarque LuaJIT, Monocypher, les modules
+Lua et les appels libc nécessaires :
+
+```console
+$ nix build .#static
+$ ./result/bin/dhtdns keygen
+```
+
 ## Configuration
 
 Le module NixOS génère la configuration. Pour une installation manuelle, copiez
@@ -87,7 +95,7 @@ local et répond aux requêtes DNS sur le socket configuré.
 ## Architecture
 
 - `dhtdns.moon` : CLI, publication et boucle du daemon.
-- `lib/crypto.moon` : BLAKE2b, XChaCha20-Poly1305 et Monocypher via FFI.
+- `lib/crypto.moon` : BLAKE2b, XChaCha20-Poly1305 et Monocypher via FFI dynamique ou table C embarquée dans le binaire statique.
 - `lib/wire.moon` : authentification, chiffrement et anti-rejeu.
 - `lib/dht.moon` : table de routage et RPC Kademlia.
 - `lib/store.moon` : stockage local avec TTL et persistance atomique.

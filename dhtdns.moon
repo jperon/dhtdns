@@ -15,6 +15,8 @@ records = require "lib.records"
 resolver = require "lib.resolver"
 net = require "lib.net"
 dns = require "lib.dns"
+fs = require "lib.fs"
+native = _G.DHTDNS_EMBEDDED_LIBC
 
 arg = _G.arg or {}
 is_main = arg[0] and arg[0]\match "dhtdns"
@@ -58,7 +60,7 @@ parse_args = (argv = arg) ->
 
 ensure_parent = (path) ->
   parent = path\match "^(.*)/[^/]+$"
-  os.execute "mkdir -p " .. string.format("%q", parent) if parent
+  assert fs.mkdir_p(parent), "impossible de créer le répertoire " .. parent if parent and parent ~= ""
   parent
 
 load_id = (cfg) ->
@@ -93,11 +95,14 @@ print_type = (value, rtype) ->
       if record.type == rtype
         raw = crypto.hex_decode record.rdata
         if rtype == 28
-          ffi = require "ffi"
-          ffi.cdef [[int inet_ntop(int af, const char *src, char *dst, unsigned int size);]]
-          buffer = ffi.new "char[64]"
-          ffi.C.inet_ntop 10, raw, buffer, 64
-          print ffi.string buffer
+          if native
+            print native.inet_ntop(10, raw)
+          else
+            ffi = require "ffi"
+            ffi.cdef [[int inet_ntop(int af, const char *src, char *dst, unsigned int size);]]
+            buffer = ffi.new "char[64]"
+            ffi.C.inet_ntop 10, raw, buffer, 64
+            print ffi.string buffer
         else
           print crypto.hex_encode raw
   return

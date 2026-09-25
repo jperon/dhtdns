@@ -1,4 +1,5 @@
 ffi = require "ffi"
+native = _G.DHTDNS_EMBEDDED_LIBC
 
 pcall ffi.cdef, [[int inet_pton(int af, const char *src, void *dst);]]
 pcall ffi.cdef, [[const char *inet_ntop(int af, const void *src, char *dst, unsigned int size);]]
@@ -10,6 +11,10 @@ format_ipv6 = (hex32) ->
   for i = 1, 8
     address[i] = hex32\sub((i - 1) * 4 + 1, i * 4)
   address = table.concat address, ":"
+  if native
+    raw = native.inet_pton 10, address
+    return native.inet_ntop 10, raw if raw
+    return nil
   pton = ffi.C.inet_pton 10, address, bytes
   return nil if pton ~= 1
   out = ffi.new "char[64]"

@@ -1,4 +1,5 @@
 ffi = require "ffi"
+native = _G.DHTDNS_EMBEDDED_LIBC
 crypto = require "lib.crypto"
 dns = require "lib.dns"
 ffi.cdef [[ int inet_pton(int af, const char *src, void *dst); ]]
@@ -8,6 +9,10 @@ u32 = (n) -> string.char math.floor(n / 16777216) % 256, math.floor(n / 65536) %
 
 key = (name) -> crypto.hex_encode crypto.blake2b (string.lower name)
 encode_aaaa = (address) ->
+  if native
+    out = native.inet_pton 10, address
+    assert out, "adresse IPv6 invalide"
+    return out
   out = ffi.new "unsigned char[16]"
   assert ffi.C.inet_pton(10, address, out) == 1, "adresse IPv6 invalide"
   ffi.string out, 16

@@ -8,13 +8,16 @@
       systems = [ "x86_64-linux" "aarch64-linux" "armv7l-linux" ];
       forEachSystem = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
     in {
-      packages = forEachSystem (pkgs: {
-        default = pkgs.callPackage ./default.nix { };
-      });
+      packages = forEachSystem (pkgs:
+        {
+          default = pkgs.callPackage ./default.nix { };
+        } // pkgs.lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "x86_64-linux") {
+          static = pkgs.callPackage ./static.nix { };
+        });
       nixosModules.default = import ./module.nix;
       devShells = forEachSystem (pkgs: {
         default = pkgs.mkShell {
-          packages = [ pkgs.luajitPackages.moonscript pkgs.luajitPackages.dkjson pkgs.luafilesystem pkgs.luajitPackages.busted ];
+          packages = [ pkgs.luajitPackages.moonscript pkgs.luajitPackages.dkjson pkgs.luajitPackages.luafilesystem pkgs.luajitPackages.busted ];
         };
       });
     };

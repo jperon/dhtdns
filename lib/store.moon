@@ -1,5 +1,5 @@
 json = require "dkjson"
-lfs = require "lfs"
+fs = require "lib.fs"
 
 expired = (value, now) ->
   return true unless type(value) == "table"
@@ -24,12 +24,13 @@ purge = (value, now) ->
 mkdir_p = (path) ->
   if not path or path == "" or path == "."
     return true
-  if lfs.attributes path, "mode"
+  if fs.exists path
     return true
   parent = path\match "^(.*)/[^/]+$"
   if parent and parent ~= path
-    assert mkdir_p(parent), "impossible de créer le répertoire " .. path
-  return lfs.mkdir path
+    assert mkdir_p(parent), "impossible de créer le répertoire " .. parent
+  return fs.mkdir path
+
 
 new = (path) ->
   values = {}

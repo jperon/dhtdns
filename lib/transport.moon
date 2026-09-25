@@ -1,4 +1,5 @@
 ffi = require "ffi"
+native = _G.DHTDNS_EMBEDDED_LIBC
 pcall ffi.cdef, [[struct pollfd { int fd; short events; short revents; }; struct timespec { long tv_sec; long tv_nsec; };]]
 pcall ffi.cdef, [[struct sockaddr_in6 { unsigned short sin6_family; unsigned short sin6_port; unsigned int sin6_flowinfo; unsigned char sin6_addr[16]; unsigned int sin6_scope_id; };]]
 ffi.cdef [[
@@ -37,7 +38,77 @@ make_sockaddr = (ip, port) ->
     address[0].sin6_addr[i] = raw[i]
   address
 
-new_loop = ->
+new_native_loop = ->
+  fds, timers = {}, {}
+  next_timer = 0
+  running = false
+  now = -> native.clock!
+
+  local_addr = (handle) ->
+    native.socket_local handle.fd
+
+  loop = {}
+  loop.add_udp = (ip, port, callback) =>
+    fd, err = native.socket_open ip, port
+    assert fd, err
+    handle = { fd: fd }
+    fds[fd] = { events: POLLIN, callback: ->
+      data, source = native.socket_recv fd
+      callback data, source if data
+    }
+    handle.local_addr = -> local_addr handle
+    handle
+
+  loop.sendto = (handle, data, address) =>
+    result, err = native.socket_send handle.fd, data, address
+    assert result, err
+    result
+
+  loop.add_timer = (delay, callback) =>
+    next_timer += 1
+    timers[next_timer] = { deadline: now() + delay, callback: callback, active: true }
+    next_timer
+
+  loop.cancel_timer = (id) => timers[id].active = false if timers[id]
+  loop.add_fd = (fd, events, callback) => fds[fd] = { events: events, callback: callback }
+  loop.remove_fd = (fd) => fds[fd] = nil
+  loop.stop = => running = false
+  loop.run = =>
+    running = true
+    while running
+      now_value = now()
+      timeout = -1
+      for _, timer in pairs timers
+        continue unless timer.active
+        remaining = timer.deadline - now_value
+        if remaining <= 0
+          timeout = 0
+          break
+        ms = math.ceil(remaining * 1000)
+        ms = 1 if ms < 1
+        if timeout < 0 or ms < timeout
+          timeout = ms
+      if timeout == 0
+        due = {}
+        for id, timer in pairs timers
+          due[#due + 1] = id if timer.active and timer.deadline <= now_value
+        for _, id in ipairs due
+          timer = timers[id]
+          timer.active = false
+          timer.callback! if timer
+      else
+        items = {}
+        for fd, entry in pairs fds
+          items[#items + 1] = { fd, entry.events }
+        ready, poll_error = native.poll #items, items, timeout
+        assert ready, poll_error
+        for fd in *ready
+          entry = fds[fd]
+          entry.callback! if entry
+    true
+  loop
+
+new_ffi_loop = ->
   fds, timers = {}, {}
   next_timer = 0
   running = false
@@ -132,5 +203,9 @@ new_loop = ->
           fds[items[i][1]].callback! if pollfds[i - 1].revents ~= 0
     true
   loop
+
+new_loop = ->
+  return new_native_loop! if native
+  new_ffi_loop!
 
 return { parse_addr: parse_addr, new_loop: new_loop }

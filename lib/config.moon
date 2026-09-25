@@ -1,5 +1,6 @@
 toml = require "lib.toml"
 crypto = require "lib.crypto"
+fs = require "lib.fs"
 
 valid_peer = (peer) ->
   return string.match(tostring(peer or ""), "^%[[^%]]+]:%d+$") ~= nil
@@ -40,9 +41,7 @@ load = (path) ->
   for k, v in pairs parsed.dns or {}
     dns[k] = v
   if not node.name or node.name == ""
-    process = io.popen "hostname"
-    node.name = process and (process\read "*l") or "dhtdns"
-    process\close! if process
+    node.name = fs.hostname!
   host = parsed.host or {}
   services = parsed.services or {}
   name = host.name

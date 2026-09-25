@@ -80,16 +80,16 @@ locate_libmonocypher = ->
     local ok, lib
     ok, lib = pcall ffi.load, path
     return lib, path if ok
-  local ok, lib
-  ok, lib = pcall ffi.load, nil
-  return lib, "embedded" if ok
   error "libmonocypher introuvable (essayez DHTDNS_LIBMONOCYPHER=<chemin>)"
 
-lib, libname = locate_libmonocypher!
+embedded = _G.DHTDNS_EMBEDDED_MONOCYPHER
+lib, libname = nil, nil
+lib, libname = locate_libmonocypher! unless embedded
 
 blake2b = (s, out_len = 32) ->
   assert type(s) == "string", "blake2b : entrée chaîne requise"
   assert out_len >= 1 and out_len <= 64, "blake2b : sortie 1-64 octets"
+  return embedded.blake2b(s, out_len) if embedded
   buf = ffi.new "uint8_t[?]", out_len
   lib.crypto_blake2b buf, out_len, s, #s
   ffi.string buf, out_len
@@ -98,6 +98,7 @@ blake2b_keyed = (key, s, out_len = 32) ->
   assert type(key) == "string", "blake2b_keyed : clé chaîne requise"
   assert type(s) == "string", "blake2b_keyed : message chaîne requise"
   assert out_len >= 1 and out_len <= 64, "blake2b_keyed : sortie 1-64 octets"
+  return embedded.blake2b_keyed(key, s, out_len) if embedded
   buf = ffi.new "uint8_t[?]", out_len
   lib.crypto_blake2b_keyed buf, out_len, key, #key, s, #s
   ffi.string buf, out_len
@@ -105,6 +106,7 @@ blake2b_keyed = (key, s, out_len = 32) ->
 aead_lock = (key, nonce, ad, plaintext) ->
   assert #key == 32, "aead_lock : clé 32 octets requise"
   assert #nonce == 24, "aead_lock : nonce 24 octets requis"
+  return embedded.aead_lock(key, nonce, ad, plaintext) if embedded
   ciphertext = ffi.new("uint8_t[?]", #plaintext)
   mac = ffi.new("uint8_t[16]")
   lib.crypto_aead_lock ciphertext, mac, key, nonce, ad, #ad, plaintext, #plaintext
@@ -114,6 +116,7 @@ aead_unlock = (key, nonce, ad, ciphertext, mac16) ->
   assert #key == 32, "aead_unlock : clé 32 octets requise"
   assert #nonce == 24, "aead_unlock : nonce 24 octets requis"
   assert #mac16 == 16, "aead_unlock : mac 16 octets requis"
+  return embedded.aead_unlock(key, nonce, ad, ciphertext, mac16) if embedded
   plaintext = ffi.new("uint8_t[?]", #ciphertext)
   ok = lib.crypto_aead_unlock plaintext, mac16, key, nonce, ad, #ad, ciphertext, #ciphertext
   if ok == 0
@@ -124,10 +127,13 @@ aead_unlock = (key, nonce, ad, ciphertext, mac16) ->
 constant_time_eq = (a, b) ->
   return false if #a != #b
   if #a == 16
+    return embedded.verify16(a, b) if embedded
     return lib.crypto_verify16(a, b) == 0
   elseif #a == 32
+    return embedded.verify32(a, b) if embedded
     return lib.crypto_verify32(a, b) == 0
   elseif #a == 64
+    return embedded.verify64(a, b) if embedded
     return lib.crypto_verify64(a, b) == 0
   else
     diff = 0
@@ -137,6 +143,7 @@ constant_time_eq = (a, b) ->
 
 random_bytes = (n) ->
   return "" if n == 0
+  return embedded.random_bytes(n) if embedded
   buf = ffi.new("uint8_t[?]", n)
   filled = 0
   while filled < n
@@ -163,6 +170,7 @@ hex_decode = (hex) ->
   table.concat out
 
 wipe = (s) ->
+  return embedded.wipe(s) if embedded
   buf = ffi.new("uint8_t[?]", #s)
   ffi.copy(buf, s, #s)
   lib.crypto_wipe(buf, #s)
