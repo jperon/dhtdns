@@ -1,4 +1,6 @@
-json = require "dkjson"
+-- dkjson sous LuaJIT ; sous Cosmo, cosmo/json.lua embarqué sous le nom "json".
+json_ok, json = pcall require, "dkjson"
+json = require "json" unless json_ok
 fs = require "lib.fs"
 
 expired = (value, now) ->
