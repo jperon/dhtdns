@@ -6,6 +6,8 @@ bit = require "bit"
 u16 = (n) -> string.char math.floor(n / 256) % 256, n % 256
 u32 = (n) -> string.char math.floor(n / 16777216) % 256, math.floor(n / 65536) % 256, math.floor(n / 256) % 256, n % 256
 read_u16 = (d, o) -> string.byte(d, o) * 256 + string.byte(d, o + 1)
+read_u32 = (d, o) -> string.byte(d, o) * 16777216 + string.byte(d, o + 1) * 65536 +
+  string.byte(d, o + 2) * 256 + string.byte(d, o + 3)
 
 encode_name = (name) ->
   out = {}
@@ -42,6 +44,21 @@ decode_name = (data, offset) ->
   if jumped then return table.concat(labels, "."), original, nil
   return table.concat(labels, "."), offset, nil
 
+-- En-tête d'un RR + longueur des données : {type, class, ttl} et l'offset
+-- suivant. Les sections réponse/autorité ne sont pas interprétées, seulement
+-- sautées proprement (RFC 1035 §4).
+skip_rr = (data, offset) ->
+  name, offset, err = decode_name data, offset
+  return nil, nil, err if err
+  return nil, nil, "dns: RR tronquée" if offset + 9 > #data
+  rdlength = read_u16 data, offset + 8
+  return nil, nil, "dns: rdata tronqué" if offset + 9 + rdlength > #data
+  {
+    type: read_u16(data, offset)
+    class: read_u16(data, offset + 2)
+    ttl: read_u32(data, offset + 4)
+  }, offset + 10 + rdlength
+
 parse_query = (data) ->
   return nil, "dns: message trop court" if #data < 12
   id = read_u16 data, 1
@@ -59,29 +76,77 @@ parse_query = (data) ->
     question["class"] = read_u16 data, offset + 2
     table.insert questions, question
     offset += 4
+  -- Réponse et autorité : purement sautées, ANCOUNT vaut normalement 0 en
+  -- requête. Le TTL d'un OPT est ext-rcode(8) | version(8) | flags(16)
+  -- (RFC 6891 §6.1.2).
+  for i = 1, read_u16(data, 7) + read_u16(data, 9)
+    rr, offset, err = skip_rr data, offset
+    return nil, err if err
+  edns = nil
+  for i = 1, read_u16 data, 11
+    rr, offset, err = skip_rr data, offset
+    return nil, err if err
+    if rr.type == 41
+      return nil, "dns: plusieurs OPT" if edns
+      edns = {
+        size: rr.class
+        version: math.floor(rr.ttl / 65536) % 256
+        ["do"]: bit.band(rr.ttl % 65536, 0x8000) ~= 0
+      }
   result = {}
   result["id"] = id
   result["flags"] = flags
   result["questions"] = questions
+  result["edns"] = edns if edns
   result
 
+-- dhtdns ne sert qu'en UDP : sans EDNS la limite est 512 octets (RFC 1035
+-- §4.2.1) ; avec EDNS la taille annoncée par le client, ramenée à
+-- [512, 1232] (RFC 6891 §6.2.3). Au-delà, on retire des RR entiers depuis la
+-- fin et on pose TC (RFC 2181 §9).
 build_response = (query, answers, rcode) ->
   answers = answers or {}
   rcode = rcode or 0
-  flags = bit.bor(0x8000, 0x0400, 0x0080, rcode)
-  out = { u16(query.id), u16(flags), u16(#query.questions), u16(#answers), u16(0), u16(0) }
+  ext_rcode = 0
+  if rcode > 15
+    ext_rcode = math.floor rcode / 16
+    rcode = rcode % 16
+  limit = 512
+  limit = math.max(512, math.min(query.edns.size, 1232)) if query.edns
+  opt = nil
+  if query.edns
+    opt = "\0" .. u16(41) .. u16(1232) .. u32(ext_rcode * 16777216) .. u16(0)
+  head = {}
   for question in *query.questions
-    table.insert out, encode_name(question.name)
-    table.insert out, u16(question.type)
-    table.insert out, u16(question.class)
+    table.insert head, encode_name(question.name)
+    table.insert head, u16(question.type)
+    table.insert head, u16(question.class)
+  parts = {}
   for answer in *answers
-    table.insert out, encode_name(answer.name)
-    table.insert out, u16(answer.type)
-    table.insert out, u16(answer.class)
-    table.insert out, u32(answer.ttl or 0)
+    part = { encode_name(answer.name) }
+    table.insert part, u16(answer.type)
+    table.insert part, u16(answer.class)
+    table.insert part, u32(answer.ttl or 0)
     rdata = answer.rdata
-    table.insert out, u16 #rdata
-    table.insert out, rdata
+    table.insert part, u16 #rdata
+    table.insert part, rdata
+    table.insert parts, table.concat(part)
+  base = 12 + #table.concat(head) + (opt and #opt or 0)
+  kept = #parts
+  total = base
+  for part in *parts
+    total += #part
+  while kept > 0 and total > limit
+    total -= #parts[kept]
+    kept -= 1
+  flags = bit.bor(0x8000, 0x0400, 0x0080, rcode)
+  flags = bit.bor(flags, 0x0200) if kept < #parts
+  out = { u16(query.id), u16(flags), u16(#query.questions), u16(kept), u16(0), u16(opt and 1 or 0) }
+  for part in *head
+    table.insert out, part
+  for i = 1, kept
+    table.insert out, parts[i]
+  table.insert out, opt if opt
   table.concat out
 
 { :parse_query, :build_response, :decode_name, :encode_name }

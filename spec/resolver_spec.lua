@@ -9,6 +9,12 @@ local function u16(n) return string.char(math.floor(n / 256) % 256, n % 256) end
 local function query(name, rtype)
   return string.char(0x12, 0x34) .. u16(0x0100) .. u16(1) .. u16(0) .. u16(0) .. u16(0) .. dns.encode_name(name) .. u16(rtype) .. u16(1)
 end
+local function u32(n) return string.char(math.floor(n / 16777216) % 256, math.floor(n / 65536) % 256, math.floor(n / 256) % 256, n % 256) end
+-- Requête EDNS version 1 : OPT racine, type 41, class 1232, TTL version<<16.
+local function edns_query_v1(name, rtype)
+  return string.char(0x12, 0x34) .. u16(0x0100) .. u16(1) .. u16(0) .. u16(0) .. u16(1) ..
+    dns.encode_name(name) .. u16(rtype) .. u16(1) .. "\0" .. u16(41) .. u16(1232) .. u32(1 * 65536) .. u16(0)
+end
 local function response_rdata(response)
   local _, offset = dns.decode_name(response, 13)
   offset = offset + 4
@@ -71,6 +77,21 @@ describe("resolver", function()
     local response = r:handle(query("_http._tcp.y", 12))
     assert.are.equal(2, string.byte(response, 7) * 256 + string.byte(response, 8))
     assert.are.equal(2, string.byte(response, 7) * 256 + string.byte(response, 8))
+  end)
+  it("répond BADVERS à une version EDNS inconnue", function()
+    local response, rcode = r:handle(edns_query_v1("peron.y", 28))
+    assert.are.equal(16, rcode)
+    assert.are.equal(0, string.byte(response, 4) % 16)
+    local _, offset = dns.decode_name(response, 13)
+    offset = offset + 4
+    assert.are.equal(41, string.byte(response, offset + 1) * 256 + string.byte(response, offset + 2))
+    assert.are.equal(1, string.byte(response, offset + 5))
+  end)
+  it("handle_async répond BADVERS", function()
+    local response, rcode
+    r:handle_async(edns_query_v1("peron.y", 28), function(rep, rc) response, rcode = rep, rc end)
+    assert.are.equal(16, rcode)
+    assert.are.equal(0, string.byte(response, 4) % 16)
   end)
   it("met en cache la réponse DHT sous la bonne clé", function()
     local s2 = store.new(nil)

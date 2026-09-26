@@ -253,6 +253,18 @@ selftest = ->
   response = dns.build_response(q, {}, 3)
   check "DNS rcode NXDOMAIN et drapeaux qr/aa/ra", (string.byte(response, 3) == 0x84 and string.byte(response, 4) == 0x83), string.format("%02x%02x", string.byte(response, 3), string.byte(response, 4))
 
+  -- Troncature TC sans EDNS (RFC 1035 §4.2.1, RFC 2181 §9) : 40 AAAA ne
+  -- tiennent pas dans 512 octets. `&` n'existe pas en Lua 5.4 : on teste le
+  -- bit 9 (0x0200) par une division, comme pour LuaJIT et Cosmo.
+  q_tc = dns.parse_query u16(0x1234) .. u16(0x0100) .. u16(1) .. u16(0) .. u16(0) .. u16(0) ..
+    dns.encode_name("x.y") .. u16(28) .. u16(1)
+  many = {}
+  for i = 1, 40
+    table.insert many, { name: "x.y", type: 28, class: 1, ttl: 300, rdata: crypto.hex_decode "20010db8000000000000000000000001" }
+  tc_response = dns.build_response q_tc, many, 0
+  tc_bit = math.floor(string.byte(tc_response, 3) / 2) % 2 == 1
+  check "DNS troncature TC sans EDNS (<= 512 octets, bit TC)", #tc_response <= 512 and tc_bit, tostring(#tc_response) .. " octets, TC=" .. tostring(tc_bit)
+
   io.write "selftest: " .. passed .. " passed, " .. failed .. " failed\n"
   failed == 0
 

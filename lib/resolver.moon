@@ -34,6 +34,10 @@ new = (opts) ->
     query, err = dns.parse_query data
     return cb nil, err if err or not query or not query.questions[1]
     question = query.questions[1]
+    -- BADVERS (RFC 6891 §6.1.3) : le RCODE 16 n'a que 4 bits dans l'en-tête,
+    -- le reste est porté par l'ext-rcode de l'OPT renvoyé.
+    if query.edns and query.edns.version ~= 0
+      return cb(dns.build_response(query, {}, 16), 16)
     return cb(dns.build_response(query, {}, 5), 5) if question.class ~= 1
     return cb(dns.build_response(query, {}, 5), 5) unless question.name == @zone or question.name\match(zone_pattern)
     name = question.name
@@ -53,6 +57,10 @@ new = (opts) ->
     query, err = dns.parse_query data
     return nil, err if err or not query or not query.questions[1]
     question = query.questions[1]
+    -- BADVERS (RFC 6891 §6.1.3) : le RCODE 16 n'a que 4 bits dans l'en-tête,
+    -- le reste est porté par l'ext-rcode de l'OPT renvoyé.
+    if query.edns and query.edns.version ~= 0
+      return dns.build_response(query, {}, 16), 16
     return dns.build_response(query, {}, 5), 5 if question.class ~= 1
     return dns.build_response(query, {}, 5), 5 unless question.name\match(zone_pattern)
     value = nil
