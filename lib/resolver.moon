@@ -25,40 +25,41 @@ new = (opts) ->
               table.insert found, { name: value.name, type: wanted, class: 1, ttl: record.ttl or ttl, rdata: crypto.hex_decode record.rdata }
     found
   resolve = (value, query, now) ->
-    return nil, 3 unless value
+    return dns.build_response(query, {}, 3), 3 unless value
     found = extract value, query.questions[1].type, now
     return dns.build_response query, {}, 0 if #found == 0
     dns.build_response query, found, 0
   r.cache = cache
   r.handle_async = (data, cb) =>
     query, err = dns.parse_query data
-    return cb nil, err if err or not query or not query.questions[1] or query.questions[1].class ~= 1
+    return cb nil, err if err or not query or not query.questions[1]
     question = query.questions[1]
-    return cb nil, "dns: zone invalide" unless question.name == @zone or question.name\match(zone_pattern)
+    return cb(dns.build_response(query, {}, 5), 5) if question.class ~= 1
+    return cb(dns.build_response(query, {}, 5), 5) unless question.name == @zone or question.name\match(zone_pattern)
     name = question.name
     key = records.key name
     value = opts.store.get(key) if opts.store
     if value
       response, rcode = resolve value, query, os.time!
       return cb response, rcode
-    return cb nil, 3 unless opts.dht
+    return cb(dns.build_response(query, {}, 3), 3) unless opts.dht
     opts.dht\get key, (remote) ->
       if remote
         cache key, remote
         response, rcode = resolve remote, query, os.time!
         return cb response, rcode
-      cb nil, 3
+      cb dns.build_response(query, {}, 3), 3
   r.handle = (data) =>
-    response, rcode = nil, 3
     query, err = dns.parse_query data
-    return nil, err if err or not query or not query.questions[1] or query.questions[1].class ~= 1
+    return nil, err if err or not query or not query.questions[1]
     question = query.questions[1]
-    return nil, 3 unless question.name\match(zone_pattern)
+    return dns.build_response(query, {}, 5), 5 if question.class ~= 1
+    return dns.build_response(query, {}, 5), 5 unless question.name\match(zone_pattern)
     value = nil
     if opts.store
       value = opts.store.get(records.key(question.name))
     if not value
-      return nil, 3
+      return dns.build_response(query, {}, 3), 3
     found = extract value, question.type, os.time!
     if #found == 0
       return dns.build_response(query, {}, 0), 0
