@@ -21,7 +21,9 @@
     minuscules.
 
 .PARAMETER Peers
-    Tableau d'adresses de démarrage, au format "[adresse]:port".
+    Adresses de démarrage, au format "[adresse]:port". Plusieurs pairs se
+    passent séparés par des virgules dans une seule chaîne, car -File ne
+    transmet pas de tableau : -Peers "[adresse1]:5354,[adresse2]:5354".
 
 .PARAMETER PskFile
     Fichier contenant la clé de groupe (64 caractères hexadécimaux).
@@ -64,6 +66,10 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+
+# `powershell -File` ne construit pas de tableau : -Peers arrive en une seule
+# chaîne. On la découpe sur les virgules et on normalise les espaces.
+$Peers = @($Peers | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 
 $TaskName = 'dhtdns'
 $FirewallName = 'dhtdns DHT (UDP 5354)'
@@ -177,9 +183,8 @@ $configPath = Join-Path $InstallDir 'config.toml'
 if ((Test-Path -LiteralPath $configPath) -and -not $Force) {
     Write-Host "config.toml déjà présent, conservé tel quel (-Force pour le réécrire) : $configPath"
 } else {
-    $peerList = ($Peers | Where-Object { $_ }) -join ', '
-    if ($peerList) {
-        $peerLine = "peers = [ $(($Peers | Where-Object { $_ } | ForEach-Object { '"' + $_ + '"' }) -join ', ') ]"
+    if ($Peers) {
+        $peerLine = "peers = [ $(($Peers | ForEach-Object { '"' + $_ + '"' }) -join ', ') ]"
     } else {
         $peerLine = 'peers = []'
     }
@@ -213,17 +218,17 @@ name = "$Name"
 $runCmd = Join-Path $InstallDir 'run.cmd'
 $run = @"
 @echo off
-cd /d $InstallDir
+cd /d "$InstallDir"
 :loop
-$target run --config $configPath >> $InstallDir\out.log 2>> $InstallDir\err.log
-echo %date% %time% dhtdns sorti, code %errorlevel% >> $InstallDir\err.log
+"$target" run --config "$configPath" >> "$InstallDir\out.log" 2>> "$InstallDir\err.log"
+echo %date% %time% dhtdns sorti, code %errorlevel% >> "$InstallDir\err.log"
 timeout /t 5 /nobreak >nul
 goto loop
 "@
 Write-PlainAscii $runCmd $run
 Write-Host "run.cmd écrit : $runCmd"
 
-$action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument "/c $runCmd" -WorkingDirectory $InstallDir
+$action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument "/c `"$runCmd`"" -WorkingDirectory $InstallDir
 $trigger = New-ScheduledTaskTrigger -AtStartup
 $trigger.Delay = 'PT30S'
 $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
@@ -261,7 +266,7 @@ if (-not $ready) {
 $state = (Get-ScheduledTask -TaskName $TaskName).State
 $proc = Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^dhtdns' }
 Write-Host ''
-Write-Host 'Resume :'
+Write-Host 'Résumé :'
 Write-Host "  tâche '$TaskName'   : $state"
 Write-Host "  processus           : $(@($proc).Count) -> $(@($proc | ForEach-Object { $_.Name }) -join ', ')"
 Write-Host "  adresse Yggdrasil   : $address"

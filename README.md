@@ -119,8 +119,12 @@ Il faut ensuite copier sur la machine Windows deux fichiers : l'exécutable
 Le script installe tout, en une commande :
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File C:\tmp\install-windows.ps1 -Name peron-win -Peers "[200:81c7:7b37:a83a:da61:ba72:d4e6:cfe7]:5354" -PskFile C:\tmp\psk
+powershell -ExecutionPolicy Bypass -File C:\tmp\install-windows.ps1 -Name peron-win -Peers "[200:81c7:7b37:a83a:da61:ba72:d4e6:cfe7]:5354,[200:c610:61ee:5828:c9ff:9c2b:3181:e9ce]:5354" -PskFile C:\tmp\psk
 ```
+
+Plusieurs pairs se passent séparés par des virgules dans une seule chaîne :
+`powershell -File` ne transmet pas de tableau. `-InstallDir` accepte un
+chemin contenant des espaces, par exemple `-InstallDir "C:\dhtdns test"`.
 
 Sans `-PskFile` ni `-Psk`, le script réutilise la clé de groupe déjà présente
 dans le répertoire d'installation, ou en génère une et prévient qu'elle est
@@ -138,11 +142,11 @@ Voici ce que le script installe :
 - une règle NRPT pointant la zone `.y` vers `127.0.0.1` ;
 - le résolveur DNS local, à l'écoute sur `127.0.0.1:53`.
 
-Ni service Windows, ni port 8053. Le binaire ne dialogue pas avec leGestionnaire
-de services, il ne peut donc pas être enregistré comme service : d'où la tâche
-planifiée et la boucle de relance. Et le client DNS de Windows (NRPT)
-n'interroge que le port 53, d'où `127.0.0.1:53` plutôt que le port 8053 utilisé
-ailleurs.
+Ni service Windows, ni port 8053. Le binaire ne dialogue pas avec le
+Gestionnaire de services, il ne peut donc pas être enregistré comme service :
+d'où la tâche planifiée et la boucle de relance. Et le client DNS de Windows
+(NRPT) n'interroge que le port 53, d'où `127.0.0.1:53` plutôt que le port
+8053 utilisé ailleurs.
 
 L'adresse Yggdrasil est écrite explicitement dans `config.toml`. La détection
 automatique n'existe que sous Linux : elle lit `/proc/net/if_inet6`, absent sous
