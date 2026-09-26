@@ -1,3 +1,5 @@
+records = require "lib.records"
+
 response_types =
   pong: true
   nodes: true
@@ -54,6 +56,33 @@ closest_contacts = (contacts, key_hex, count) ->
   for i = 1, math.min(count, #ordered)
     result[i] = { id: ordered[i].id, addr: ordered[i].addr }
   result
+
+value_expired = (value, now) ->
+  return true unless type(value) == "table"
+  if value.kind == "set"
+    alive = false
+    for _, entry in pairs value.entries or {}
+      if type(entry) == "table" and type(entry.ts) == "number" and type(entry.ttl) == "number"
+        alive = true if entry.ts + entry.ttl >= now
+    return not alive
+  if type(value.ts) == "number" and type(value.ttl) == "number"
+    return value.ts + value.ttl < now
+  false
+
+accept_value = (old, new, now) ->
+  return nil unless type(new) == "table"
+  return new unless type(old) == "table"
+  return new if value_expired old, now
+  return new if old.kind ~= new.kind
+  if new.kind == "set"
+    merged = {}
+    for field, value in pairs new
+      merged[field] = value
+    merged.entries = records.merge_set old, new, now
+    return merged
+  return new if (new.seq or 0) > (old.seq or 0)
+  return new if new.origin == old.origin and (new.ts or 0) >= (old.ts or 0)
+  nil
 
 new = (opts) ->
   assert opts.loop and opts.session, "loop et session requis"
@@ -125,6 +154,9 @@ new = (opts) ->
       for _, contact in ipairs bucket
         table.insert kept, contact if contact.failures < 3
       node.buckets[index] = kept
+    now = os.time!
+    for key, value in pairs node.storage
+      node.storage[key] = nil if value_expired value, now
     true
 
   node.stats = =>
@@ -236,7 +268,7 @@ new = (opts) ->
         active -= 1
         if not finished
           if response
-            if value_request and response.value ~= nil
+            if value_request and response.value ~= nil and not value_expired(response.value, os.time!)
               finish response.value
             else
               for _, found in ipairs(response.nodes or {}) do
@@ -252,7 +284,8 @@ new = (opts) ->
     schedule!
 
   node.put = (key, value, cb) =>
-    node.storage[key] = value
+    accepted = accept_value node.storage[key], value, os.time!
+    node.storage[key] = accepted if accepted ~= nil
     node\lookup key, false, ->
       targets = node\closest key, node.k
       remaining = #targets
@@ -268,15 +301,18 @@ new = (opts) ->
             cb stored
 
   node.get = (key, cb) =>
-    if node.storage[key] ~= nil
-      cb node.storage[key]
+    local_value = node.storage[key]
+    if local_value ~= nil and not value_expired(local_value, os.time!)
+      cb local_value
       return
+    node.storage[key] = nil if local_value ~= nil
     node\lookup key, true, (value) ->
       if value == nil
         cb nil
       else
-        node.storage[key] = value
-        cb value
+        accepted = accept_value node.storage[key], value, os.time!
+        node.storage[key] = accepted if accepted ~= nil
+        cb accepted or value
 
   node.on_datagram = (frame, src) =>
     payload, reason = node.session\open(frame)
@@ -305,9 +341,12 @@ new = (opts) ->
     else if payload.t == "find_node" and valid_id payload.target
       reply = { t: "nodes", target: payload.target, nodes: node\closest(payload.target, node.k) }
     else if payload.t == "find_value" and type(payload.key) == "string"
-      reply = { t: "value", key: payload.key, value: node.storage[payload.key], nodes: node\closest(payload.key, node.k) }
+      held = node.storage[payload.key]
+      held = nil if held ~= nil and value_expired(held, os.time!)
+      reply = { t: "value", key: payload.key, value: held, nodes: node\closest(payload.key, node.k) }
     else if payload.t == "store" and type(payload.key) == "string" and payload.value ~= nil
-      node.storage[payload.key] = payload.value
+      accepted = accept_value node.storage[payload.key], payload.value, os.time!
+      node.storage[payload.key] = accepted if accepted ~= nil
       reply = { t: "stored", key: payload.key }
     if reply and payload.n
       reply.n = payload.n
@@ -341,4 +380,4 @@ new = (opts) ->
   node.addr = node.handle\local_addr()
   node
 
-{ :new, :distance, :xor_closer, :closest_contacts, :common_prefix }
+{ :new, :distance, :xor_closer, :closest_contacts, :common_prefix, :value_expired, :accept_value }

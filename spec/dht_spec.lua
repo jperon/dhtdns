@@ -157,6 +157,82 @@ describe("dht", function()
     assert.are.same(value, got)
   end)
 
+  it("détecte l'expiration selon le kind", function()
+    local now = 1000
+    assert.is_true(dht.value_expired("chaine", now))
+    assert.is_false(dht.value_expired({ kind = "rrset", seq = 1 }, now))
+    assert.is_false(dht.value_expired({ kind = "rrset", ts = now - 10, ttl = 20 }, now))
+    assert.is_true(dht.value_expired({ kind = "rrset", ts = now - 30, ttl = 20 }, now))
+    assert.is_false(dht.value_expired({
+      kind = "set",
+      entries = { ["a"] = { records = {}, ts = now - 10, ttl = 20 } },
+    }, now))
+    assert.is_true(dht.value_expired({
+      kind = "set",
+      entries = { ["a"] = { records = {}, ts = now - 30, ttl = 20 } },
+    }, now))
+    assert.is_true(dht.value_expired({ kind = "set", entries = {} }, now))
+  end)
+
+  it("applique la règle de remplacement d'un rrset", function()
+    local now = 1000
+    local old = { kind = "rrset", origin = "o1", seq = 1, ts = now - 5, ttl = 300 }
+    assert.are.same(old, dht.accept_value(nil, old, now))
+    assert.are.same(old, dht.accept_value("non-table", old, now))
+    assert.is_nil(dht.accept_value(old, nil, now))
+    local newer = { kind = "rrset", origin = "o2", seq = 2, ts = now, ttl = 300 }
+    assert.are.same(newer, dht.accept_value(old, newer, now))
+    local same_origin = { kind = "rrset", origin = "o1", seq = 1, ts = now, ttl = 300 }
+    assert.are.same(same_origin, dht.accept_value(old, same_origin, now))
+    local older = { kind = "rrset", origin = "o1", seq = 1, ts = now - 50, ttl = 300 }
+    assert.is_nil(dht.accept_value(old, older, now))
+    local other = { kind = "rrset", origin = "o2", seq = 1, ts = now, ttl = 300 }
+    assert.is_nil(dht.accept_value(old, other, now))
+    local dead = { kind = "rrset", origin = "o1", seq = 5, ts = now - 900, ttl = 1 }
+    assert.are.same(other, dht.accept_value(dead, other, now))
+    assert.are.same(other, dht.accept_value({ kind = "set", entries = {} }, other, now))
+  end)
+
+  it("fusionne les entrées d'un set et retire les expirées", function()
+    local now = 1000
+    local old = { kind = "set", entries = {
+      ["a"] = { records = { "ra" }, ts = now - 10, ttl = 20 },
+      ["z"] = { records = { "rz" }, ts = now - 900, ttl = 1 },
+    } }
+    local new = { kind = "set", entries = {
+      ["b"] = { records = { "rb" }, ts = now, ttl = 20 },
+    } }
+    local merged = dht.accept_value(old, new, now)
+    assert.are.same("set", merged.kind)
+    assert.are.same({ "rb" }, merged.entries.b.records)
+    assert.are.same({ "ra" }, merged.entries.a.records)
+    assert.is_nil(merged.entries.z)
+  end)
+
+  it("ignore une copie locale expirée et prend celle du pair", function()
+    local loop = transport.new_loop()
+    local session = wire.new_session(string.rep("y", 32))
+    local a = dht.new { loop = loop, session = session, id = id("a0"), bind_ip = "::1", bind_port = 0 }
+    local b = dht.new { loop = loop, session = session, id = id("b0"), bind_ip = "::1", bind_port = 0 }
+    a:add_contact(b.id, b.addr)
+    b:add_contact(a.id, a.addr)
+    local key = crypto.hex_encode(crypto.blake2b "stale")
+    local now = os.time()
+    a.storage[key] = { kind = "rrset", name = "stale.y", origin = "o1", seq = 1, ts = now - 900, ttl = 1 }
+    local fresh = { kind = "rrset", name = "stale.y", origin = "o2", seq = 1, ts = now, ttl = 300 }
+    b.storage[key] = fresh
+    local got
+    loop:add_timer(0, function()
+      a:get(key, function(result)
+        got = result
+        loop:stop()
+      end)
+    end)
+    loop:add_timer(5, function() loop:stop() end)
+    loop:run()
+    assert.are.same(fresh, got)
+  end)
+
   it("signale le timeout d'une adresse morte", function()
     local loop = transport.new_loop()
     local session = wire.new_session(string.rep("t", 32))
