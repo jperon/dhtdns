@@ -30,6 +30,36 @@ describe("records", function()
     assert.are.equal(0, #records.encode_txt {})
     assert.are.equal(7, #records.encode_ptr "a.b.y")
   end)
+  it("annonce le nœud via le service _dhtdns._udp", function()
+    local id = string.rep("a", 40)
+    local values = records.build { host = "peron", zone = "y", address = "200:1:db8::1", origin = id, ttl = 300, ts = 1234,
+      services = { { name = "_dhtdns._udp", port = 5354, instance = "peron", target = "peron", txt = { v = "1", id = id } } } }
+    local ptr = values[records.key("_dhtdns._udp.y")]
+    assert.are.equal("set", ptr.kind)
+    assert.are.equal(1, #ptr.entries[id .. "|peron"].records)
+    assert.are.equal(12, ptr.entries[id .. "|peron"].records[1].type)
+    local rrset = values[records.key("peron._dhtdns._udp.y")]
+    assert.are.equal("rrset", rrset.kind)
+    assert.are.equal(1234, rrset.ts)
+    assert.are.equal(2, #rrset.records)
+    assert.are.equal(33, rrset.records[1].type)
+    assert.are.equal(16, rrset.records[2].type)
+    -- TXT : deux chaînes "v=1" et "id=<node>", dans un ordre indifférent
+    local txt = crypto.hex_decode(rrset.records[2].rdata)
+    local items = {}
+    local pos = 1
+    while pos <= #txt do
+      local len = string.byte(txt, pos)
+      items[#items + 1] = txt:sub(pos + 1, pos + len)
+      pos = pos + 1 + len
+    end
+    table.sort(items)
+    assert.are.equal("id=" .. id, items[1])
+    assert.are.equal("v=1", items[2])
+    local meta = values[records.key("_services._dns-sd._udp.y")]
+    assert.are.equal("set", meta.kind)
+    assert.are.equal(1, #meta.entries[id .. "|_dhtdns._udp.y"].records)
+  end)
   it("fusionne les services méta pour une même origine", function()
     local values = records.build { host = "peron", zone = "y", address = "200:1:db8::1", origin = string.rep("a", 40), ttl = 300, services = { { name = "_http._tcp", port = 80 }, { name = "_ssh._tcp", port = 22 } } }
     local meta = values[records.key("_services._dns-sd._udp.y")]

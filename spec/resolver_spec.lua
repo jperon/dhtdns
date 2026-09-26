@@ -109,4 +109,51 @@ describe("resolver", function()
       assert.is_falsy(key:match("^table:"))
     end
   end)
+  it("ajoute age= au TXT d'un nœud _dhtdns._udp", function()
+    local txt = records.encode_txt { v = "1", id = string.rep("a", 40) }
+    s.put(records.key("peron._dhtdns._udp.y"), { kind = "rrset", name = "peron._dhtdns._udp.y",
+      ts = os.time() - 42, ttl = 300,
+      records = { { type = 16, ttl = 300, rdata = require("lib.crypto").hex_encode(txt) } } })
+    local response = r:handle(query("peron._dhtdns._udp.y", 16))
+    local tail = response:sub(-(#txt + 6))
+    local n = tonumber(tail:match "age=(%d+)")
+    assert.is_not_nil(n)
+    assert.is_true(n >= 41 and n <= 43, "age=" .. tostring(n))
+  end)
+  it("n'ajoute pas age= à un TXT hors _dhtdns._udp", function()
+    s.put(records.key("peron._http._tcp.y"), { kind = "rrset", name = "peron._http._tcp.y",
+      ts = os.time() - 42, ttl = 300,
+      records = { { type = 16, ttl = 300, rdata = require("lib.crypto").hex_encode(records.encode_txt { path = "/" }) } } })
+    local response = r:handle(query("peron._http._tcp.y", 16))
+    assert.is_nil(response:match "age=%d+")
+  end)
+  it("sert le TTL restant et non le TTL nominal", function()
+    s.put(records.key("vieux.y"), { kind = "rrset", name = "vieux.y", ts = os.time() - 100, ttl = 300,
+      records = { { type = 28, ttl = 300, rdata = "20010db8000000000000000000000003" } } })
+    local response = r:handle(query("vieux.y", 28))
+    local _, a = dns.decode_name(response, 26)
+    local rttl = string.byte(response, a + 4) * 16777216 + string.byte(response, a + 5) * 65536 +
+      string.byte(response, a + 6) * 256 + string.byte(response, a + 7)
+    assert.is_true(rttl <= 200 and rttl >= 199, "ttl=" .. tostring(rttl))
+  end)
+  it("handle_async interroge le DHT avant le cache", function()
+    s.put(records.key("peron.y"), { kind = "rrset", name = "peron.y", ts = os.time(), ttl = 300,
+      records = { { type = 28, ttl = 300, rdata = "20010db8000000000000000000000001" } } })
+    local fresh = { kind = "rrset", name = "peron.y", ts = os.time(), ttl = 300,
+      records = { { type = 28, ttl = 300, rdata = "20010db8000000000000000000000009" } } }
+    local dht = { get = function(self, key, cb) cb(fresh) end }
+    local r2 = resolver.new({ store = s, dht = dht, zone = "y", ttl = 300 })
+    local response
+    r2:handle_async(query("peron.y", 28), function(rep) response = rep end)
+    assert.are.equal("20010db8000000000000000000000009", require("lib.crypto").hex_encode(response:sub(-16)))
+  end)
+  it("handle_async retombe sur le cache si le DHT ne répond pas", function()
+    s.put(records.key("peron.y"), { kind = "rrset", name = "peron.y", ts = os.time(), ttl = 300,
+      records = { { type = 28, ttl = 300, rdata = "20010db8000000000000000000000001" } } })
+    local dht = { get = function(self, key, cb) cb(nil) end }
+    local r2 = resolver.new({ store = s, dht = dht, zone = "y", ttl = 300 })
+    local response
+    r2:handle_async(query("peron.y", 28), function(rep) response = rep end)
+    assert.are.equal("20010db8000000000000000000000001", require("lib.crypto").hex_encode(response:sub(-16)))
+  end)
 end)

@@ -10,19 +10,31 @@ new = (opts) ->
   r = {}
   r.zone = zone
   cache = (key, value) -> opts.store.put(key, value) if opts.store and value
+  -- Suffixe des instances de service annonçant un nœud dhtdns : le resolver y
+  -- ajoute un mot-clé TXT `age` (secondes depuis la dernière publication).
+  self_suffix = "._dhtdns._udp." .. zone
+  age_rdata = (rdata, now, ts) ->
+    item = "age=" .. tostring math.max 0, math.floor(now - ts)
+    rdata .. string.char(#item) .. item
   extract = (value, wanted, now) ->
     return {} unless value
     found = {}
     if value.kind == "rrset"
+      -- ttl restant : max(0, min(ttl, expire - now))
+      remaining = math.max 0, math.min ttl, (value.ts or now) + (value.ttl or ttl) - now
+      is_self = #value.name > #self_suffix and value.name\sub(-#self_suffix) == self_suffix
       for record in *value.records or {}
         if record.type == wanted and (not record.ttl or value.ts + record.ttl >= now)
-          table.insert found, { name: value.name, type: wanted, class: 1, ttl: record.ttl or ttl, rdata: crypto.hex_decode record.rdata }
+          rdata = crypto.hex_decode record.rdata
+          rdata = age_rdata(rdata, now, value.ts or now) if is_self and wanted == 16
+          table.insert found, { name: value.name, type: wanted, class: 1, ttl: math.floor(math.min(record.ttl or ttl, remaining)), rdata: rdata }
     elseif value.kind == "set"
       for _, entry in pairs value.entries or {}
         if entry.ts + entry.ttl >= now
+          remaining = math.max 0, math.min ttl, entry.ts + entry.ttl - now
           for record in *entry.records or {}
             if record.type == wanted
-              table.insert found, { name: value.name, type: wanted, class: 1, ttl: record.ttl or ttl, rdata: crypto.hex_decode record.rdata }
+              table.insert found, { name: value.name, type: wanted, class: 1, ttl: math.floor(math.min(record.ttl or ttl, remaining)), rdata: crypto.hex_decode record.rdata }
     found
   resolve = (value, query, now) ->
     return dns.build_response(query, {}, 3), 3 unless value
@@ -42,17 +54,26 @@ new = (opts) ->
     return cb(dns.build_response(query, {}, 5), 5) unless question.name == @zone or question.name\match(zone_pattern)
     name = question.name
     key = records.key name
+    if opts.dht
+      -- Fraîcheur : le DHT d'abord. `dht\get` sert son stockage local quand la
+      -- valeur est encore vivante, sinon il fait un lookup réseau ; le store
+      -- persistant n'est qu'un repli (il peut dater).
+      return opts.dht\get key, (remote) ->
+        if remote
+          cache key, remote
+          response, rcode = resolve remote, query, os.time!
+          return cb response, rcode
+        if opts.store
+          cached = opts.store.get key
+          if cached
+            response, rcode = resolve cached, query, os.time!
+            return cb response, rcode
+        cb dns.build_response(query, {}, 3), 3
     value = opts.store.get(key) if opts.store
     if value
       response, rcode = resolve value, query, os.time!
       return cb response, rcode
-    return cb(dns.build_response(query, {}, 3), 3) unless opts.dht
-    opts.dht\get key, (remote) ->
-      if remote
-        cache key, remote
-        response, rcode = resolve remote, query, os.time!
-        return cb response, rcode
-      cb dns.build_response(query, {}, 3), 3
+    cb dns.build_response(query, {}, 3), 3
   r.handle = (data) =>
     query, err = dns.parse_query data
     return nil, err if err or not query or not query.questions[1]

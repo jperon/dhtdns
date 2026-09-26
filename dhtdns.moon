@@ -84,14 +84,23 @@ load_id = (cfg) ->
   file\close!
   value
 
+-- Service synthétique announcing ce nœud lui-même (RFC 6763) : l'instance est
+-- le nom d'hôte, l'rdata TXT porte v=1 et l'identifiant du nœud. Le resolver
+-- y ajoute `age=` (secondes depuis la dernière publication) à la volée.
+self_service = (cfg, id) ->
+  { name: "_dhtdns._udp", port: cfg.node.port, instance: cfg.host.name, target: cfg.host.name, txt: { v: "1", id: id } }
+
 publish = (node, store_obj, cfg, id) ->
+  services = { self_service cfg, id }
+  for service in *cfg.services or {}
+    table.insert services, service
   values = records.build {
     host: cfg.host.name
     zone: cfg.dns.zone
     address: cfg.node.address
     origin: id
     ttl: cfg.dns.ttl
-    services: cfg.services
+    services: services
     ts: os.time!
   }
   for key, value in pairs values
