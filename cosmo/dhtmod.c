@@ -614,6 +614,42 @@ static int l_socket_udp(lua_State *L) {
   return 1;
 }
 
+/* Adresse non spécifiée (tous les groupes à zéro) : "::", "0::", "::0",
+   "0:0:0:0:0:0:0:0", etc. Sous Cosmo/Windows, inet_pton(AF_INET6, "::", ...)
+   échoue alors qu'il faut la traiter comme l'adresse nulle. */
+static int ipv6_is_unspecified(const char *s) {
+  int seen_colon = 0;
+  int double_colon = 0;
+  int groups = 0;
+  const char *p = s;
+  if (*p == ':') {
+    if (p[1] != ':') return 0;
+    double_colon = 1;
+    p += 2;
+  }
+  while (*p) {
+    if (*p == ':') {
+      if (seen_colon) return 0;
+      seen_colon = 1;
+      p++;
+      if (*p == ':') {
+        if (double_colon) return 0;
+        double_colon = 1;
+        seen_colon = 0;
+        p++;
+      }
+      continue;
+    }
+    if (*p != '0') return 0;
+    while (*p == '0') p++;
+    if (*p && *p != ':') return 0;
+    groups++;
+    seen_colon = 0;
+  }
+  if (!double_colon) return groups == 8;
+  return groups <= 7;
+}
+
 static int parse_ipv6(const char *host, struct in6_addr *out) {
   size_t n = strlen(host);
   char tmp[INET6_ADDRSTRLEN];
@@ -624,7 +660,31 @@ static int parse_ipv6(const char *host, struct in6_addr *out) {
   if (n == 0 || n >= sizeof(tmp)) return 0;
   memcpy(tmp, host, n);
   tmp[n] = 0;
+  if (ipv6_is_unspecified(tmp)) {
+    memset(out, 0, sizeof(*out));
+    return 1;
+  }
   return inet_pton(AF_INET6, tmp, out) == 1;
+}
+
+/* Adresse IPv4 littérale (ex. "127.0.0.1", "0.0.0.0") : renvoyée sous forme
+   IPv4-mapped (::ffff:a.b.c.d) pour rester sur un socket AF_INET6. inet_pton
+   refuse "0.0.0.0" sous Cosmo/Windows, on la traite donc explicitement. */
+static int parse_ipv4(const char *host, struct in6_addr *out) {
+  size_t n = strlen(host);
+  char tmp[INET_ADDRSTRLEN];
+  if (n >= 2 && host[0] == '[' && host[n - 1] == ']') {
+    host++;
+    n -= 2;
+  }
+  if (n == 0 || n >= sizeof(tmp)) return 0;
+  memcpy(tmp, host, n);
+  tmp[n] = 0;
+  memset(out, 0, sizeof(*out));
+  out->s6_addr[10] = 0xff;
+  out->s6_addr[11] = 0xff;
+  if (strcmp(tmp, "0.0.0.0") == 0) return 1;
+  return inet_pton(AF_INET, tmp, &out->s6_addr[12]) == 1;
 }
 
 static int l_bind(lua_State *L) {
@@ -635,8 +695,14 @@ static int l_bind(lua_State *L) {
   memset(&addr, 0, sizeof(addr));
   addr.sin6_family = AF_INET6;
   addr.sin6_port = htons((uint16_t)port);
-  if (!parse_ipv6(ip, &addr.sin6_addr))
-    return luaL_error(L, "bind: invalid IPv6 address");
+  if (!parse_ipv6(ip, &addr.sin6_addr)) {
+    if (!parse_ipv4(ip, &addr.sin6_addr))
+      return luaL_error(L, "bind: invalid address");
+    /* Windows crée les sockets IPv6 en V6ONLY par défaut, ce qui interdit le
+       bind d'une adresse IPv4-mapped ; on repasse en double pile. */
+    int off = 0;
+    setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &off, sizeof(off));
+  }
   if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
     lua_pushnil(L);
     lua_pushstring(L, strerror(errno));
@@ -684,8 +750,9 @@ static int l_sendto(lua_State *L) {
   memset(&addr, 0, sizeof(addr));
   addr.sin6_family = AF_INET6;
   addr.sin6_port = htons((uint16_t)port);
-  if (!parse_ipv6(ip, &addr.sin6_addr))
-    return luaL_error(L, "sendto: invalid IPv6 address");
+  if (!parse_ipv6(ip, &addr.sin6_addr) &&
+      !parse_ipv4(ip, &addr.sin6_addr))
+    return luaL_error(L, "sendto: invalid address");
   ssize_t n = sendto(fd, data, len, 0, (struct sockaddr *)&addr, sizeof(addr));
   if (n < 0) {
     lua_pushnil(L);

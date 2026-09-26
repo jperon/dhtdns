@@ -218,6 +218,30 @@ selftest = ->
           received = dhtmod.recvfrom fd
         check "UDP sendto/recvfrom ::1", received == "selftest-udp", tostring received
       dhtmod.close fd
+
+    fd6 = dhtmod.socket_udp!
+    ok6, bind_err6 = dhtmod.bind fd6, "::", 0
+    check "socket UDP + bind :: (adresse non spécifiée)", ok6 == true, bind_err6 and tostring(bind_err6)
+    if ok6
+      address6 = dhtmod.local_addr fd6
+      check "adresse locale ::", type(address6) == "string" and address6\match("^%[::%]:%d+$") != nil, tostring address6
+      dhtmod.close fd6
+
+    fd4 = dhtmod.socket_udp!
+    ok4, bind_err4 = dhtmod.bind fd4, "127.0.0.1", 0
+    check "socket UDP + bind 127.0.0.1", ok4 == true, bind_err4 and tostring(bind_err4)
+    if ok4
+      address4 = dhtmod.local_addr fd4
+      check "adresse locale 127.0.0.1", type(address4) == "string" and address4\match("^%[.+%]:%d+$") != nil, tostring address4
+      port4 = address4 and tonumber address4\match ":(%d+)$"
+      if port4
+        dhtmod.sendto fd4, "selftest-udp4", "127.0.0.1", port4
+        ready4 = dhtmod.poll { fd4 }, 200
+        received4 = nil
+        if ready4 and #ready4 > 0
+          received4 = dhtmod.recvfrom fd4
+        check "UDP sendto/recvfrom 127.0.0.1", received4 == "selftest-udp4", tostring received4
+      dhtmod.close fd4
   else
     check "socket UDP + bind ::1", false, "dhtmod absent (binaire Cosmo requis)"
 
