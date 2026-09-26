@@ -100,6 +100,73 @@ $ ./result/bin/dhtdns keygen
 Dans les deux cas, l'exécutable est `./result/bin/dhtdns`. Il reste à écrire un
 fichier de configuration (voir la section suivante) et à lancer le démon.
 
+### Windows
+
+Sous Windows, dhtdns tourne comme un APE Cosmopolitan : un seul exécutable,
+sans dépendance. Deux prérequis : Yggdrasil installé et actif (l'interface
+`Yggdrasil` doit exposer une adresse en `200::/7`), et une invite PowerShell
+ouverte en administrateur.
+
+L'APE se construit sur une machine Nix :
+
+```console
+$ nix build .#cosmo
+```
+
+Il faut ensuite copier sur la machine Windows deux fichiers : l'exécutable
+`result/bin/dhtdns.com` et le script `cosmo/install-windows.ps1`.
+
+Le script installe tout, en une commande :
+
+```powershell
+powershell -ExecutionPolicy Bypass -File C:\tmp\install-windows.ps1 -Name peron-win -Peers "[200:81c7:7b37:a83a:da61:ba72:d4e6:cfe7]:5354" -PskFile C:\tmp\psk
+```
+
+Sans `-PskFile` ni `-Psk`, le script réutilise la clé de groupe déjà présente
+dans le répertoire d'installation, ou en génère une et prévient qu'elle est
+nouvelle : il faut alors la copier sur les autres nœuds du groupe. La clé
+n'est jamais affichée. Quand le script écrit le fichier `psk`, il en restreint
+les permissions à SYSTEM et aux administrateurs. Un `config.toml` existant est
+conservé tel quel, sauf `-Force`.
+
+Voici ce que le script installe :
+
+- une tâche planifiée `dhtdns` au démarrage, sous SYSTEM, avec 30 s de délai.
+  Elle lance `run.cmd`, qui boucle : si le processus s'arrête, il est relancé
+  5 s plus tard ;
+- une règle de pare-feu ouvrant l'UDP 5354 en entrée ;
+- une règle NRPT pointant la zone `.y` vers `127.0.0.1` ;
+- le résolveur DNS local, à l'écoute sur `127.0.0.1:53`.
+
+Ni service Windows, ni port 8053. Le binaire ne dialogue pas avec leGestionnaire
+de services, il ne peut donc pas être enregistré comme service : d'où la tâche
+planifiée et la boucle de relance. Et le client DNS de Windows (NRPT)
+n'interroge que le port 53, d'où `127.0.0.1:53` plutôt que le port 8053 utilisé
+ailleurs.
+
+L'adresse Yggdrasil est écrite explicitement dans `config.toml`. La détection
+automatique n'existe que sous Linux : elle lit `/proc/net/if_inet6`, absent sous
+Windows. Le script la récupère avec `Get-NetIPAddress` et échoue clairement si
+aucune adresse en `200::/7` n'est trouvée.
+
+Le processus s'appelle `dhtdns.com`. Pour l'arrêter à la main :
+
+```powershell
+Stop-ScheduledTask dhtdns
+Get-Process | ? { $_.Name -match '^dhtdns' } | Stop-Process -Force
+```
+
+Les journaux sont dans `out.log` et `err.log`, à côté du binaire. Pour
+retirer l'installation :
+
+```powershell
+powershell -ExecutionPolicy Bypass -File install-windows.ps1 -Uninstall
+```
+
+`-Uninstall` supprime la tâche, la règle de pare-feu et la règle NRPT. Le
+répertoire d'installation n'est pas supprimé : la clé de groupe et
+`node.id` y restent.
+
 ## Configuration
 
 Hors du module NixOS, la configuration est un fichier TOML. Copiez
