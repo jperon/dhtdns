@@ -248,6 +248,22 @@ $ dhtdns resolve _http._tcp.y PTR --config config.toml
 d'enregistrement, et affiche le résultat. Le résolveur accepte `A`, `AAAA`,
 `PTR`, `TXT` et `SRV`.
 
+Lister les nœuds connus reste du DNS-SD (RFC 6763) :
+
+```console
+$ kdig @::1 -p 8053 PTR _dhtdns._udp.y
+$ kdig @::1 -p 8053 TXT alice._dhtdns._udp.y
+$ kdig @::1 -p 8053 PTR _services._dns-sd._udp.y
+```
+
+La première requête liste les instances annoncées, donc les nœuds. La
+seconde donne pour un nœud sa version (`v`), son identifiant (`id`) et son
+`age` : le nombre de secondes écoulées depuis sa dernière publication. Un
+nœud en ligne republie toutes les `ttl/2` secondes, donc son `age` reste
+inférieur ou égal à `ttl/2`. Un nœud éteint cesse d'être republished : il
+disparaît de la liste après `ttl`. La troisième requête liste les types de
+services annoncés dans la zone.
+
 Le démon :
 
 - publie ses enregistrements dans la DHT, puis les republie à intervalle
@@ -255,6 +271,7 @@ Le démon :
 - conserve un magasin local (`state_dir/store.json`), sauvegardé
   périodiquement, avec expiration selon `ttl` ;
 - répond aux requêtes DNS sur `[dns] listen` et `[dns] port` ;
+- s'annonce lui-même sous `_dhtdns._udp` (nom d'hôte en instance) ;
 - contacte `peers` au démarrage.
 
 ## Cibles / paquets

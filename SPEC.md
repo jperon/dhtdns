@@ -240,6 +240,21 @@ valeurs à publier :
 Fonctions utilitaires : `encode_name`, `encode_txt`, `encode_srv`,
 `encode_aaaa`, et la fusion `merge_set(old, new, now)`.
 
+### Service `_dhtdns._udp`
+
+Chaque nœud publie en plus, sans configuration, un service synthétique
+`_dhtdns._udp` dont l'instance et la cible sont le nom d'hôte du nœud :
+
+- PTR `_dhtdns._udp.<zone>` → `<host>._dhtdns._udp.<zone>` (`set`) ;
+- SRV `<host>._dhtdns._udp.<zone>` → `<host>.<zone>:<node.port>` (`rrset`) ;
+- TXT `<host>._dhtdns._udp.<zone>` → `v=1` et `id=<node_id>` (`rrset`) ;
+- PTR `_services._dns-sd._udp.<zone>` → `_dhtdns._udp.<zone>` (`set`).
+
+Interroger `_dhtdns._udp.<zone>` en PTR donne donc la liste des nœuds connus,
+et le TXT de chaque instance porte son identité. Le mot-clé `age` est ajouté
+par le resolver (§15), pas par `records.build` : `records.build` ne produit
+que `v` et `id`.
+
 ## 10. dns.moon — format DNS
 
 ```
@@ -338,6 +353,31 @@ expirées) ; `store\put(key, value)` ; `store\delete(key)` ;
 5. Sélectionner les enregistrements du type demandé ; renvoyer `NODATA` si
    le nom existe mais pas le type, `NXDOMAIN` sinon.
 6. Pour les `set`, agréger toutes les entrées non expirées.
+
+`handle_async(data, cb)` suit le même chemin, mais **interroge le DHT en
+premier** dès qu'un `dht` est fourni : le store persistant n'est qu'un repli.
+`dht\get` sert son propre stockage local tant que la valeur est vivante, et
+déclenche un lookup réseau au-delà. Sans cet ordre, `age` et les listes PTR
+resteraient figés jusqu'à l'expiration de l'entrée en cache. Sans `dht`
+(tests, `handle` synchrone), le store seul est utilisé.
+
+### TTL restant
+
+Le TTL d'une réponse est le TTL restant, pas le TTL nominal :
+`max(0, min(record.ttl, expire - now))`, où `expire = ts + ttl` de l'`rrset`
+ou de l'entrée de `set` (RFC 1035 §2.3 : un TTL servi depuis un cache
+décroît avec le temps).
+
+### TXT `age` (RFC 6763 §6)
+
+Pour un enregistrement `TXT` (type 16) appartenant à un `rrset` dont le nom
+se termine par `._dhtdns._udp.<zone>`, le resolver ajoute à la fin du rdata
+une chaîne de caractères supplémentaire `age=<N>` (octet de longueur puis
+texte), avec `N = max(0, now - ts)` en secondes, `ts` étant l'horodatage de
+la dernière publication vue par le nœud interrogé. Aucun autre TXT n'est
+touché. La clé `age` n'est pas capitalisée : RFC 6763 §6 ne normalise que
+le nommage des clés connues, et une clé supplémentaire reste libre. La casse
+est Significant, comme pour `v` et `id`.
 
 ## 16. config.moon
 
