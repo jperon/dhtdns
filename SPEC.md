@@ -243,7 +243,7 @@ Fonctions utilitaires : `encode_name`, `encode_txt`, `encode_srv`,
 ## 10. dns.moon — format DNS
 
 ```
-parse_query(data) -> {id, flags, questions={{name,type,class}}} | nil, err
+parse_query(data) -> {id, flags, questions={{name,type,class}}, edns={size,version,do}?} | nil, err
 build_response(query, answers, rcode) -> binary
 decode_name(data, offset) -> name, new_offset   -- gère les pointeurs 0xC0
 encode_name(name) -> binary
@@ -253,6 +253,25 @@ Types gérés : `A`(1), `AAAA`(28), `SRV`(33), `TXT`(16), `PTR`(12).
 `build_response` reprend l'ID et la question, pose `QR=1`, `RA=1`, et ajoute
 les réponses fournies. TTL par défaut = config. Tests : requête AAAA simple,
 requête avec pointeur de compression, réponse multi-réponses, nom inconnu.
+
+## 10 bis. EDNS(0) et troncature
+
+- `parse_query` saute les sections réponse et autorité (ANCOUNT, NSCOUNT), puis
+  lit la section additionnelle. Un RR de type 41 (OPT) donne
+  `edns = {size = CLASS, version = octet 2 du TTL, do = bit 0x8000 du TTL}` —
+  le TTL d'un OPT est `ext-rcode(8) | version(8) | flags(16)` (RFC 6891
+  §6.1.2). Plusieurs OPT : message rejeté. Sans OPT, `edns` est absent.
+- `build_response` ajoute un OPT (nom racine, type 41, class 1232, rdlength 0)
+  et `ARCOUNT = 1` si la requête en porte un ; sinon `ARCOUNT = 0`. Un
+  `rcode > 15` est coupé : `rcode % 16` dans l'en-tête, `rcode / 16` dans
+  l'ext-rcode de l'OPT.
+- Taille : `512` octets sans EDNS, sinon `max(512, min(taille annoncée, 1232))`.
+  Au-delà, des RR entiers sont retirés depuis la fin, `ANCOUNT` est ajusté et
+  le bit `TC` (0x0200) est posé (RFC 1035 §4.2.1, RFC 2181 §9).
+- Version EDNS inconnue : le resolver répond `RCODE 16` (BADVERS, RFC 6891
+  §6.1.3), porté par l'ext-rcode de l'OPT, avant tout test de zone.
+- dhtdns ne sert qu'en UDP : pas de repli TCP, `TC` n'est jamais suivi d'une
+  reprise en TCP.
 
 ## 11. net.moon
 
