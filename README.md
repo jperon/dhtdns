@@ -1,13 +1,23 @@
 # dhtdns
 
 `dhtdns` est un service DNS pair-à-pair pour le réseau Yggdrasil. Les nœuds
-échangent des enregistrements dans une DHT Kademlia et publient principalement
-des adresses `AAAA`, ainsi que des services DNS-SD (`SRV`, `TXT`, `PTR`) dans la
-zone `.y`.
+échangent leurs enregistrements dans une DHT Kademlia et publient des adresses
+`AAAA`, ainsi que des services DNS-SD (`SRV`, `TXT`, `PTR`), dans la zone `.y`.
+
+## Fonctionnement en bref
+
+Un démon publie périodiquement le nom de son hôte et ses services, tient à jour
+un magasin local avec expiration, et répond aux requêtes DNS reçues sur le
+socket configuré. La résolution d'un nom interroge la DHT par l'intermédiaire
+des pairs connus, puis met le résultat en cache. Les nœuds d'un même groupe
+partagent une clé secrète commune, qui protège les échanges sur le réseau.
 
 ## Installation
 
-Avec Nix flakes :
+### NixOS
+
+Le flake fournit un module NixOS et un overlay qui publie chaque variante dans
+`pkgs.dhtdns*`. Exemple :
 
 ```nix
 {
@@ -22,7 +32,7 @@ Avec Nix flakes :
           nodeName = "ma-machine";
           ifName = "tun0";
           peers = [ "[fd00::42]:5354" ];
-          services = [ { name = "http"; port = 8080; } ];
+          services = [ { name = "_http._tcp"; port = 8080; } ];
         };
       })
     ];
@@ -30,202 +40,207 @@ Avec Nix flakes :
 }
 ```
 
-Le paquet peut aussi être construit hors de NixOS :
+Le module écrit le fichier de configuration, crée l'utilisateur système
+`dhtdns`, et lance le démon après `network-online.target`. Une unité
+complémentaire fait pointer la zone `~y` vers le démon sur l'interface
+Yggdrasil ; elle est liée au cycle de vie de `yggdrasil.service`.
+
+L'option `variant` choisit l'implémentation lancée par le service :
+
+- `"cosmo"` (valeur par défaut) : APE Cosmopolitan x86_64 auto-contenu, paquet
+  `pkgs.dhtdns-cosmo`.
+- `"static"` : binaire musl statique, paquet `pkgs.dhtdns-static`.
+
+L'option `package` est prioritaire sur `variant`. Si l'overlay du flake n'est
+pas appliqué, le module retombe automatiquement sur `pkgs.dhtdns`.
+
+La clé de groupe est générée automatiquement dans `/var/lib/dhtdns/psk` si le
+fichier est absent ou vide.
+
+Options principales :
+
+| Option | Défaut | Rôle |
+| --- | --- | --- |
+| `enable` | `false` | Active le service. |
+| `variant` | `"cosmo"` | Implémentation lancée : `"cosmo"` ou `"static"`. |
+| `package` | selon `variant` | Paquet utilisé ; prioritaire sur `variant`. |
+| `nodeName` | `networking.hostName` | Nom du nœud. |
+| `hostName` | `nodeName` | Nom d'hôte publié ; le FQDN vaut `hostName.zone`. |
+| `ifName` | `"tun0"` | Interface Yggdrasil utilisée. |
+| `listen` | `"::"` | Adresse d'écoute du nœud. |
+| `port` | `5354` | Port UDP du nœud. |
+| `peers` | `[ ]` | Pairs contactés au démarrage, au format `"[adresse]:port"`. |
+| `pskFile` | `/var/lib/dhtdns/psk` | Fichier contenant la clé de groupe. |
+| `zone` | `"y"` | Zone DNS servie. |
+| `ttl` | `300` | Durée de vie des enregistrements, en secondes. |
+| `dnsListen` | `"::1"` | Adresse d'écoute du résolveur DNS. |
+| `dnsPort` | `8053` | Port du résolveur DNS. |
+| `services` | `[ ]` | Services publiés : `name`, `port`, et au choix `target`, `instance`, `txt`. |
+| `openFirewall` | `false` | Ouvre les deux ports UDP dans le pare-feu. |
+
+### Hors NixOS
+
+Le paquet par défaut s'installe avec `nix build`. Il lance l'interpréteur
+LuaJIT et charge Monocypher et les modules Lua dynamiquement :
 
 ```console
 $ nix build
 $ ./result/bin/dhtdns keygen
 ```
 
-Le binaire statique `x86_64-linux` embarque LuaJIT, Monocypher, les modules
-Lua et les appels libc nécessaires :
+Pour obtenir un exécutable autonome, `nix build .#static` produit un binaire
+statique x86_64-linux qui embarque LuaJIT, Monocypher, les modules Lua et les
+appels libc nécessaires :
 
 ```console
 $ nix build .#static
 $ ./result/bin/dhtdns keygen
 ```
 
-## Binaire APE Cosmopolitan
-
-`cosmo/build.sh` construit `dhtdns.com`, un unique fichier APE (MZ+ELF) qui
-embarque Lua 5.4, le module natif `dhtmod` et les sources Lua/MoonScript
-précompilées. Aucune dépendance dynamique, et **aucune bibliothèque crypto
-externe** : BLAKE2b, ChaCha20, Poly1305 et XChaCha20-Poly1305 sont
-implémentés dans `cosmo/dhtmod.c` (RFC 7693 et RFC 8439) :
-
-```console
-$ COSMO=/chemin/vers/cosmocc-4.0.2 cosmo/build.sh   # ou /opt/cosmo
-$ ./dhtdns.com keygen            # 64 caractères hexadécimaux
-$ ./dhtdns.com --selftest        # crypto (KAT Monocypher + RFC 8439), getrandom, socket ::1
-$ cosmo/two-nodes.sh ./dhtdns.com  # deux daemons, résolution DHT via DNS UDP
-```
-
-La dérivation Nix équivalente est `cosmo.nix`, **pure et hors ligne** : la
-toolchain vient de la release GitHub figée `cosmocc-4.0.2.zip` (hash SRI
-`sha256-hbjDekBthi5latTsFL6fbOR0wbQ2uWFekaVSCKztP0Q=`), récupérée une fois
-par `fetchurl` puis mise en cache dans le store :
-
-```console
-$ nix build .#cosmo              # sans --impure
-$ ./result/bin/dhtdns.com --selftest
-$ nix build .#cosmo --offline    # prouve l'absence d'accès réseau au build
-```
-
-Il n'y a plus de dépendance à `/opt/cosmo`, ni `--impure`. Le paquet
-`cosmocc-2.2` de nixpkgs n'est **pas** utilisable : il produit un ELF statique
-ordinaire, sans en-tête `MZ` d'APE.
-
-### Provenance des sources Lua
-
-La release cosmocc fournit `libcosmo.a` mais **pas** de `lua.a`. `lua.a` est
-donc compilé par `cosmo/build-lua.sh` depuis les sources **Lua 5.4.3**
-vendoriées dans `cosmo/third_party/lua/` (ensemble `CORE_O` + `LIB_O` de
-`src/Makefile`, sans interpréteur ni bibliothèque de test). Provenance :
-archive officielle `lua-5.4.3.tar.gz` de <https://www.lua.org/ftp/>,
-SHA-256 SRI `sha256-+GEidhaeO/y8+48iYZW/xuRm/hMELxB2y96St+yWu/s=`. Les
-sources modifiées par Cosmopolitan dans `/opt/cosmo/third_party/lua/` ne
-sont volontairement pas utilisées : elles ciblent un autre commit de
-Cosmopolitan et ne compilent pas contre les en-têtes de la release 4.0.2
-(déclarations `ctype` manquantes).
-
-## APE aarch64 et « fat » x86-64 + aarch64
-
-Le même binaire peut être construit pour aarch64 (Apple Silicon, ARM64 Linux).
-`cosmo/build-lua.sh` compile `lua.a` avec `aarch64-unknown-cosmo-cc`, puis
-`cosmo/build-aarch64.sh` lie un ELF aarch64 et le transforme en APE avec
-`apelink` (le `cosmocc` de la release est un compilateur « fat » : il fusionne
-les deux architectures lui-même ; pour garder un artefact aarch64 seul, on
-lie l'ELF brut et on greffe le loader avec `apelink`) :
-
-```console
-$ COSMO=/chemin/vers/cosmocc-4.0.2 cosmo/build-aarch64.sh   # -> dhtdns-aarch64.com
-$ qemu-aarch64 "$COSMO/bin/ape-aarch64.elf" build/cosmo-aarch64/dhtdns-aarch64.elf --selftest
-```
-
-Pour un unique fichier exécutable sur les deux architectures, `apelink`
-fusionne les deux ELF en une APE « fat » :
-
-```console
-$ COSMO=... cosmo/build-fat.sh    # -> dhtdns-fat.com (x86-64 + aarch64)
-```
-
-> **Attention** : une APE « fat » est un polyglotte shell qui se réécrit
-> lui-même en ELF au premier lancement. Elle doit donc vivre dans un
-> répertoire **inscriptible** : copiez-la hors du store Nix avant de
-> l'exécuter, ou utilisez le loader `ape`. Les APE mono-architecture
-> (`dhtdns.com`, `dhtdns-aarch64.com`) s'exécutent directement, y compris
-> depuis le store.
-
-Les dérivations Nix correspondantes sont `.#cosmo-aarch64` et `.#cosmo-fat` :
-
-```console
-$ nix build .#cosmo-aarch64      # APE aarch64 seul
-$ nix build .#cosmo-fat          # APE fat x86-64 + aarch64
-```
-
-Pour tester l'APE aarch64 construit par Nix sous qemu, le loader
-`ape-aarch64.elf` est lui aussi fourni par la dérivation `cosmocc` :
-
-```console
-$ aarch64=$(nix build .#cosmo-aarch64 --no-link --print-out-paths | tail -1)
-$ cosmocc=$(nix build .#cosmocc --no-link --print-out-paths | tail -1)
-$ qemu-aarch64 "$cosmocc/bin/ape-aarch64.elf" "$aarch64/bin/dhtdns-aarch64.com" --selftest
-```
-
-## Choix de l'implémentation (musl / Cosmopolitan)
-
-Le service NixOS utilise par défaut l'APE Cosmopolitan x86_64
-(`services.dhtdns.variant = "cosmo"`, paquet `pkgs.dhtdns-cosmo`). Pour
-revenir au binaire statique musl :
-
-```nix
-services.dhtdns = {
-  enable = true;
-  variant = "static";              # binaire musl statique (pkgs.dhtdns-static)
-  # package = pkgs.dhtdns-cosmo;   # APE x86_64 (défaut de variant = "cosmo")
-  # package = pkgs.dhtdns;         # ancien paquet LuaJIT + Monocypher dynamique
-};
-```
-
-Les paquets `pkgs.dhtdns` (LuaJIT + Monocypher dynamique, historique),
-`pkgs.dhtdns-static`, `pkgs.dhtdns-cosmo`, `pkgs.dhtdns-cosmo-aarch64` et
-`pkgs.dhtdns-cosmo-fat` sont fournis par `inputs.dhtdns.overlays.default`. Une
-configuration sans cet overlay garde `pkgs.dhtdns` (le repli est automatique
-si `pkgs.dhtdns-cosmo`/`pkgs.dhtdns-static` sont absents). L'option
-`package` reste prioritaire sur `variant`.
+Dans les deux cas, l'exécutable est `./result/bin/dhtdns`. Il reste à écrire un
+fichier de configuration (voir la section suivante) et à lancer le démon.
 
 ## Configuration
 
-Le module NixOS génère la configuration. Pour une installation manuelle, copiez
-`config.example.toml` et adaptez notamment les chemins d'état :
+Hors du module NixOS, la configuration est un fichier TOML. Copiez
+`config.example.toml` et adaptez-le :
 
 ```toml
 # Identité locale et interface Yggdrasil
 [node]
-name = "ma-machine"
+name = "ma-machine"              # défaut : nom d'hôte système
+state_dir = "/var/lib/dhtdns"
+id_file = "/var/lib/dhtdns/node.id"
 if_name = "tun0"
 listen = "::"
 port = 5354
-state_dir = "/var/lib/dhtdns"
-id_file = "/var/lib/dhtdns/node.id"
+# address = "200:..."            # optionnel ; sinon détecté sur if_name
 
-# Le fichier contient 32 octets hexadécimaux et ne doit jamais être versionné.
+# Clé de groupe et pairs de démarrage
 [group]
 psk_file = "/var/lib/dhtdns/psk"
 peers = [ "[fd00::42]:5354" ]
 
+# Service DNS local
 [dns]
-listen = "::1"
+listen = "127.0.0.1"
 port = 8053
 zone = "y"
 ttl = 300
 
-services = [
-  { name = "http", port = 8080, instance = "serveur-http" }
-]
+# Nom d'hôte publié ; le FQDN vaut "<name>.<zone>"
+[host]
+name = "ma-machine"
+
+# Services DNS-SD publiés
+[[services]]
+name = "_http._tcp"              # libellé DNS-SD
+port = 8080
+target = "ma-machine"            # défaut : host.name
+txt = { path = "/" }             # enregistrements TXT du service
 ```
 
-Générez une PSK avec `dhtdns keygen` et copiez la sortie dans le fichier
-indiqué, avec les permissions `0600`.
+Quelques précisions :
+
+- `node.address` est facultatif. S'il est absent, l'adresse est détectée sur
+  l'interface `if_name`.
+- `group.psk` permet de donner la clé directement dans le fichier, comme
+  alternative à `group.psk_file`.
+- Une adresse IPv6 s'écrit entre crochets dans `peers` : `"[fd00::42]:5354"`.
+- Le `name` d'un service est le libellé DNS-SD tel qu'il sera publié, par
+  exemple `_http._tcp` pour un enregistrement interrogeable en
+  `_http._tcp.y`.
+- `node.id` contient l'identifiant du nœud (40 caractères hexadécimaux). Le
+  fichier est créé s'il est absent.
+
+### Clé de groupe (PSK)
+
+- La clé de groupe est une chaîne de 64 caractères hexadécimaux, soit 32
+  octets. `dhtdns keygen` la produit.
+- Écrivez la sortie dans le fichier désigné par `psk_file`, avec des
+  permissions restrictives (`0600`).
+- Tous les nœuds d'un groupe doivent partager la même clé.
+- Ne versionnez jamais la clé, ni le fichier `node.id`.
 
 ## Utilisation
 
 ```console
+$ dhtdns keygen
+$ dhtdns id --config config.toml
 $ dhtdns run --config config.toml
 $ dhtdns resolve alice.y AAAA --config config.toml
 $ dhtdns resolve _http._tcp.y PTR --config config.toml
-$ dhtdns id --config config.toml
-$ dhtdns keygen
 ```
 
-Le démon publie périodiquement son hôte et ses services, maintient son magasin
-local et répond aux requêtes DNS sur le socket configuré.
+`keygen` affiche une clé de groupe. `id` affiche l'identifiant du nœud.
+`run` lance le démon. `resolve` interroge la DHT pour un nom et un type
+d'enregistrement, et affiche le résultat. Le résolveur accepte `A`, `AAAA`,
+`PTR`, `TXT` et `SRV`.
+
+Le démon :
+
+- publie ses enregistrements dans la DHT, puis les republie à intervalle
+  régulier ;
+- conserve un magasin local (`state_dir/store.json`), sauvegardé
+  périodiquement, avec expiration selon `ttl` ;
+- répond aux requêtes DNS sur `[dns] listen` et `[dns] port` ;
+- contacte `peers` au démarrage.
+
+## Cibles / paquets
+
+| Cible | Description |
+| --- | --- |
+| `.#static` | Binaire statique `x86_64-linux` : LuaJIT et Monocypher embarqués. |
+| `.#cosmo` | APE x86-64 : un seul fichier exécutable sur Linux, macOS et Windows, Lua 5.4 et crypto embarquées. |
+| `.#cosmo-aarch64` | APE mono-architecture pour ARM64 (Apple Silicon, ARM64 Linux). |
+| `.#cosmo-fat` | APE « fat » : un unique fichier exécutable à la fois sur x86-64 et aarch64. |
+
+```console
+$ nix build .#static
+$ nix build .#cosmo
+$ nix build .#cosmo-aarch64
+$ nix build .#cosmo-fat
+```
+
+Chaque paquet expose `bin/dhtdns` comme point d'entrée. Les paquets APE
+installent en plus le fichier autonome (`dhtdns.com`, `dhtdns-aarch64.com`,
+`dhtdns-fat.com`).
+
+L'APE « fat » se réécrit au premier lancement : elle doit donc vivre dans un
+répertoire inscriptible. Copiez le fichier hors du store Nix avant de
+l'exécuter.
 
 ## Architecture
 
-- `dhtdns.moon` : CLI, publication et boucle du daemon.
-- `lib/crypto.moon` : BLAKE2b, XChaCha20-Poly1305 et Monocypher via FFI dynamique ou table C embarquée dans le binaire statique.
-- `lib/wire.moon` : authentification, chiffrement et anti-rejeu.
+- `dhtdns.moon` : ligne de commande, publication périodique et boucle du démon.
+- `lib/config.moon` : lecture du fichier TOML et valeurs par défaut.
+- `lib/toml.moon` : analyseur TOML minimal.
+- `lib/crypto.moon` : BLAKE2b et XChaCha20-Poly1305, via Monocypher en FFI sous
+  LuaJIT ou via le module C embarqué dans les binaires APE.
+- `lib/wire.moon` : authentification, chiffrement et anti-rejeu des trames.
 - `lib/dht.moon` : table de routage et RPC Kademlia.
 - `lib/store.moon` : stockage local avec TTL et persistance atomique.
 - `lib/records.moon` : construction et fusion des enregistrements DNS-SD.
 - `lib/dns.moon` : encodage et décodage DNS.
 - `lib/transport.moon` : sockets UDP et boucle `poll(2)`.
 - `lib/resolver.moon` : résolution locale, DHT et cache.
+- `lib/net.moon` : formatage et conversion des adresses IPv6.
+- `lib/fs.moon` : accès au système de fichiers et nom d'hôte.
 
 ## Sécurité
 
-La PSK de groupe n'est jamais placée dans le store Nix : le module utilise
-`/var/lib/dhtdns/psk`. Chaque trame utilise XChaCha20-Poly1305 avec une clé
-de session dérivée par BLAKE2b keyed. Les horodatages hors d'une fenêtre de
-cinq minutes et les nonces déjà vus sont rejetés. Le fichier de PSK doit être
-protégé par des permissions restrictives et la clé doit être partagée
-uniquement entre les membres autorisés.
+La clé de groupe n'est jamais placée dans le store Nix : le module utilise
+`/var/lib/dhtdns/psk`. Chaque trame est protégée par XChaCha20-Poly1305, avec
+une clé de session dérivée par BLAKE2b keyed. Les horodatages hors d'une fenêtre
+de cinq minutes sont rejetés, de même que les nonces déjà vus. Le fichier de
+clé doit rester protégé par des permissions restrictives, et la clé ne doit
+être partagée qu'entre les membres du groupe.
 
 ## Limites connues
 
-La DHT dépend de la disponibilité des pairs et de la connectivité Yggdrasil.
-Le format TOML supporté est volontairement minimal. Le service ne fournit pas
-la réplication ni la signature DNSSEC, et le mécanisme anti-rejeu est mémoire
-(LRU de 4096 nonces). La configuration et les ports doivent être cohérents avec
-les règles de pare-feu et l'interface Yggdrasil choisis.
+La DHT dépend de la disponibilité des pairs et de la connectivité Yggdrasil :
+sans pair joignable, la résolution ne peut pas aboutir. Le format TOML supporté
+est volontairement minimal. Le service ne fournit ni réplication ni signature
+DNSSEC. Le mécanisme anti-rejeu est conservé en mémoire (LRU de 4096 nonces),
+donc il est perdu au redémarrage. La configuration et les ports doivent être
+cohérents avec les règles de pare-feu et l'interface Yggdrasil choisis.
