@@ -245,6 +245,14 @@ selftest = ->
   else
     check "socket UDP + bind ::1", false, "dhtmod absent (binaire Cosmo requis)"
 
+  -- Drapeaux de la réponse DNS : bit.bor doit être variadique, sinon le bit RA
+  -- (0x0080) et le RCODE (3) sont perdus sous Cosmo (0x8400 au lieu de 0x8483).
+  u16 = (n) -> string.char math.floor(n / 256) % 256, n % 256
+  q = dns.parse_query u16(0x1234) .. u16(0x0100) .. u16(1) .. u16(0) .. u16(0) .. u16(0) ..
+      dns.encode_name("x.y") .. u16(28) .. u16(1)
+  response = dns.build_response(q, {}, 3)
+  check "DNS rcode NXDOMAIN et drapeaux qr/aa/ra", (string.byte(response, 3) == 0x84 and string.byte(response, 4) == 0x83), string.format("%02x%02x", string.byte(response, 3), string.byte(response, 4))
+
   io.write "selftest: " .. passed .. " passed, " .. failed .. " failed\n"
   failed == 0
 

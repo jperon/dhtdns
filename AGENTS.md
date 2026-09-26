@@ -59,7 +59,7 @@ Règles absolues :
 
 - Garder `busted spec` vert : **64 tests** après toute modification.
 - Couche Cosmo : `nix build .#cosmo` (build pur), puis `--selftest`
-  (**15/15**), puis `cosmo/two-nodes.sh` (**PASS**).
+  (**16/16**), puis `cosmo/two-nodes.sh` (**PASS**).
 - Ne jamais annoncer un succès sans avoir exécuté la commande et vérifié sa
   sortie.
 
