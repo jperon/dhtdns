@@ -270,6 +270,8 @@ main = ->
   id = load_id cfg
   ensure_parent cfg.node.state_dir .. "/store.json"
   store_obj = store.new cfg.node.state_dir .. "/store.json"
+  store_ok, store_err = pcall store_obj.load
+  io.stderr\write "dhtdns: store.json ignoré : " .. tostring(store_err) .. "\n" unless store_ok
   loop = transport.new_loop!
   node = dht.new {
     loop: loop
