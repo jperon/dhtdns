@@ -9,7 +9,7 @@ new = (opts) ->
   defaults = opts.defaults or {}
   r = {}
   r.zone = zone
-  cache = (key, value) -> opts.store\put(key, value) if opts.store and value
+  cache = (key, value) -> opts.store.put(key, value) if opts.store and value
   extract = (value, wanted, now) ->
     return {} unless value
     found = {}

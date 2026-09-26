@@ -95,7 +95,7 @@ publish = (node, store_obj, cfg, id) ->
   }
   for key, value in pairs values
     value.ts = os.time!
-    store_obj\put key, value
+    store_obj.put key, value
     node\put key, value, (count) ->
       io.stderr\write "publication " .. key .. " (" .. tostring(count) .. ")\n" if verbose
   values
@@ -291,7 +291,7 @@ main = ->
     loop\add_timer cfg.dns.ttl / 2, republish
   loop\add_timer cfg.dns.ttl / 2, republish
   loop\add_timer 60, => node\tick!
-  loop\add_timer 30, => store_obj\save!
+  loop\add_timer 30, => store_obj.save!
   node\bootstrap cfg.group.peers
   loop\run!
 

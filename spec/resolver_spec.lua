@@ -49,4 +49,20 @@ describe("resolver", function()
     assert.are.equal(2, string.byte(response, 7) * 256 + string.byte(response, 8))
     assert.are.equal(2, string.byte(response, 7) * 256 + string.byte(response, 8))
   end)
+  it("met en cache la réponse DHT sous la bonne clé", function()
+    local s2 = store.new(nil)
+    local remote = { kind = "rrset", name = "remote.y", ts = os.time(), ttl = 300,
+      records = { { type = 28, ttl = 300, rdata = "20010db8000000000000000000000002" } } }
+    local dht = { get = function(self, key, cb) cb(remote) end }
+    local r2 = resolver.new({ store = s2, dht = dht, zone = "y", ttl = 300 })
+    local response
+    r2:handle_async(query("remote.y", 28), function(rep) response = rep end)
+    -- rcode dans les flags (octets 3-4) : handle_async ne le renvoie pas séparément
+    local flags = string.byte(response, 3) * 256 + string.byte(response, 4)
+    assert.are.equal(0, flags - 0x8480)
+    assert.are.same(remote, s2.get(records.key("remote.y")))
+    for key in pairs(s2.all()) do
+      assert.is_falsy(key:match("^table:"))
+    end
+  end)
 end)

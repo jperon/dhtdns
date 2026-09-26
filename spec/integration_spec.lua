@@ -25,7 +25,7 @@ describe("intégration DHT DNS", function()
       services={{name="_http._tcp", port=8080, target="alice", txt={path="/"}}}})
     for key, value in pairs(values) do
       value.ts = os.time()
-      store_b:put(key, value)
+      store_b.put(key, value)
       node_b:put(key, value, function() end)
     end
     local resolver_a = resolver.new({dht=node_a, store=store.new(store_path .. ".a"), zone="y", ttl=60})
