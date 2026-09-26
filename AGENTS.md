@@ -57,9 +57,9 @@ Règles absolues :
 
 ## Tests
 
-- Garder `busted spec` vert : **54 tests** après toute modification.
+- Garder `busted spec` vert : **56 tests** après toute modification.
 - Couche Cosmo : `nix build .#cosmo` (build pur), puis `--selftest`
-  (**10/10**), puis `cosmo/two-nodes.sh` (**PASS**).
+  (**15/15**), puis `cosmo/two-nodes.sh` (**PASS**).
 - Ne jamais annoncer un succès sans avoir exécuté la commande et vérifié sa
   sortie.
 
@@ -94,7 +94,7 @@ Règles absolues :
 ## Commandes utiles
 
 - `moonc -p` — précompiler un `.moon` vers stdout.
-- `busted spec` — suite de tests Lua (54).
+- `busted spec` — suite de tests Lua (56).
 - `nix build .#cosmo` — APE x86_64 (build pur).
 - `nix build .#static` — binaire statique musl x86_64.
 - `cosmo/build.sh` — construire `dhtdns.com` hors Nix.
