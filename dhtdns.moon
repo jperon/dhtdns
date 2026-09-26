@@ -92,9 +92,9 @@ publish = (node, store_obj, cfg, id) ->
     origin: id
     ttl: cfg.dns.ttl
     services: cfg.services
+    ts: os.time!
   }
   for key, value in pairs values
-    value.ts = os.time!
     store_obj.put key, value
     node\put key, value, (count) ->
       io.stderr\write "publication " .. key .. " (" .. tostring(count) .. ")\n" if verbose

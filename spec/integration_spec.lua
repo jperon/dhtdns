@@ -22,9 +22,8 @@ describe("intégration DHT DNS", function()
     local store_path = "/tmp/dhtdns-integration-" .. id_a .. ".json"
     local store_b = store.new(store_path)
     local values = records.build({host="alice", zone="y", address="::1", origin=id_b, ttl=60,
-      services={{name="_http._tcp", port=8080, target="alice", txt={path="/"}}}})
+      services={{name="_http._tcp", port=8080, target="alice", txt={path="/"}}}, ts=os.time()})
     for key, value in pairs(values) do
-      value.ts = os.time()
       store_b.put(key, value)
       node_b:put(key, value, function() end)
     end
@@ -52,6 +51,6 @@ describe("intégration DHT DNS", function()
     assert.is_not_nil(answers.aaaa)
     assert.is_not_nil(answers.ptr)
     assert.is_truthy(string.find(answers.aaaa, records.encode_aaaa("::1"), 1, true))
-    assert.is_true(#answers.ptr > 12)
+    assert.are.equal(1, string.byte(answers.ptr, 7) * 256 + string.byte(answers.ptr, 8))
   end)
 end)

@@ -47,6 +47,23 @@ describe("records", function()
     for _ in pairs(merged) do count = count + 1 end
     assert.are.equal(2, count)
   end)
+  it("horodate les rrset et les entrées de set avec opts.ts", function()
+    local values = records.build { host = "a", zone = "y", address = "::1", origin = string.rep("0", 40), ttl = 60, ts = 1234, services = { { name = "_http._tcp", port = 80 } } }
+    local rrsets, sets = 0, 0
+    for _, value in pairs(values) do
+      if value.kind == "rrset" then
+        rrsets = rrsets + 1
+        assert.are.equal(1234, value.ts)
+      else
+        sets = sets + 1
+        for _, entry in pairs(value.entries) do
+          assert.are.equal(1234, entry.ts)
+        end
+      end
+    end
+    assert.is_true(rrsets > 0)
+    assert.is_true(sets > 0)
+  end)
   it("fusionne les sets et purge les entrées expirées", function()
     local function set(id, ts, ttl)
       return { entries = { [id] = { ts = ts, ttl = ttl, records = {} } } }

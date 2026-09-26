@@ -32,21 +32,21 @@ encode_txt = (txt) ->
   table.concat out
 encode_ptr = (name) -> dns.encode_name name
 
-value_rrset = (name, origin, ttl, records) ->
+value_rrset = (name, origin, ttl, records, ts) ->
   value = {}
   value["kind"] = "rrset"
   value["name"] = name
   value["origin"] = origin
   value["seq"] = 1
-  value["ts"] = 0
+  value["ts"] = ts
   value["ttl"] = ttl
   value["records"] = records
   value
-value_set = (name, origin, ttl, records, entry_id) ->
+value_set = (name, origin, ttl, records, entry_id, ts) ->
   entries = {}
   entry = {}
   entry["records"] = records
-  entry["ts"] = 0
+  entry["ts"] = ts
   entry["ttl"] = ttl
   entries[entry_id] = entry
   value = {}
@@ -76,8 +76,9 @@ build = (opts) ->
   zone = opts.zone
   fqdn = host .. "." .. zone
   ttl = opts.ttl or 300
+  ts = opts.ts or os.time!
   values = {}
-  values[key(fqdn)] = value_rrset(fqdn, opts.origin, ttl, { rr(28, ttl, crypto.hex_encode encode_aaaa(opts.address)) })
+  values[key(fqdn)] = value_rrset(fqdn, opts.origin, ttl, { rr(28, ttl, crypto.hex_encode encode_aaaa(opts.address)) }, ts)
   for service in *opts.services or {}
     target = service.target or host
     instance = service.instance or host
@@ -85,12 +86,12 @@ build = (opts) ->
     type_name = service.name .. "." .. zone
     target_fqdn = target .. "." .. zone
     ptr_records = { rr(12, ttl, crypto.hex_encode encode_ptr(service_name)) }
-    type_value = value_set(type_name, opts.origin, ttl, ptr_records, opts.origin .. "|" .. instance)
+    type_value = value_set(type_name, opts.origin, ttl, ptr_records, opts.origin .. "|" .. instance, ts)
     add_set values, type_value
-    values[key(service_name)] = value_rrset(service_name, opts.origin, ttl, { rr(33, ttl, crypto.hex_encode encode_srv(service.port, target_fqdn)), rr(16, ttl, crypto.hex_encode encode_txt(service.txt)) })
+    values[key(service_name)] = value_rrset(service_name, opts.origin, ttl, { rr(33, ttl, crypto.hex_encode encode_srv(service.port, target_fqdn)), rr(16, ttl, crypto.hex_encode encode_txt(service.txt)) }, ts)
     service_type = service.name .. "." .. zone
     meta_name = "_services._dns-sd._udp." .. zone
-    meta_value = value_set(meta_name, opts.origin, ttl, { rr(12, ttl, crypto.hex_encode encode_ptr(service_type)) }, opts.origin .. "|" .. service_type)
+    meta_value = value_set(meta_name, opts.origin, ttl, { rr(12, ttl, crypto.hex_encode encode_ptr(service_type)) }, opts.origin .. "|" .. service_type, ts)
     add_set values, meta_value
   values
 
