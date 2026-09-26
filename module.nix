@@ -114,10 +114,20 @@ in {
     systemd.services.dhtdns = {
       description = "dhtdns peer-to-peer DNS service";
       wantedBy = [ "multi-user.target" ];
-      after = [ "network-online.target" "dhtdns-key.service" ];
+      # Incident 2026-09-26 : un `nixos-rebuild switch` a redémarré
+      # yggdrasil.service et dhtdns dans la même seconde ; tun0 n'avait pas
+      # encore son adresse (« adresse locale introuvable sur tun0 ») et le
+      # service est resté `failed`, sans plus de résolution `.y`. On ordonne
+      # donc dhtdns après yggdrasil (sans l'imposer dans `wants` : le module
+      # ne doit pas activer Yggdrasil) et on relance en cas d'échec, sans
+      # limite de rafale, jusqu'à ce que l'interface soit prête.
+      after = [ "network-online.target" "dhtdns-key.service" "yggdrasil.service" ];
       wants = [ "network-online.target" "dhtdns-key.service" ];
+      startLimitIntervalSec = 0;
       serviceConfig = {
         Type = "simple";
+        Restart = "on-failure";
+        RestartSec = 5;
         ExecStart = "${cfg.package}/bin/dhtdns run --config ${configFile}";
         StateDirectory = "dhtdns";
         User = "dhtdns";
@@ -137,9 +147,16 @@ in {
       wants = [ "yggdrasil.service" ];
       bindsTo = [ "yggdrasil.service" ];
       partOf = [ "yggdrasil.service" ];
+      # Même incident 2026-09-26 : yggdrasil.service est déjà « active » quand
+      # resolvectl échoue sur une interface tun0 inexistante
+      # (« Failed to resolve interface "tun0" »), donc `after` ne suffit pas.
+      # On relance le oneshot en cas d'échec, sans limite de rafale.
+      startLimitIntervalSec = 0;
       serviceConfig = {
         Type = "oneshot";
         RemainAfterExit = true;
+        Restart = "on-failure";
+        RestartSec = 2;
         ExecStart = [
           # IPv6 entre crochets : sans elles, `::1:8053` est lu comme une
           # adresse IPv6 (dernier groupe 0x8053), pas comme un port.
