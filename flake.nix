@@ -17,6 +17,9 @@
           in {
             inherit cosmocc;
             static = pkgs.callPackage ./static.nix { };
+            static-aarch64 = pkgs.callPackage ./static.nix {
+              targetPkgs = pkgs.pkgsCross.aarch64-multiplatform;
+            };
             cosmo = pkgs.callPackage ./cosmo.nix { cosmoccToolchain = cosmocc; };
             cosmo-aarch64 = pkgs.callPackage ./cosmo.nix {
               cosmoccToolchain = cosmocc;
