@@ -77,6 +77,27 @@ describe("resolver", function()
     local expected = u16(0) .. u16(0) .. u16(5354) .. dns.encode_name "peron.x"
     assert.is_truthy(string.find(response, expected, 1, true))
   end)
+  it("sert les A et AAAA d'un nom publié pour une machine sans dhtdns", function()
+    s.put(records.key "imprimante", { kind = "rrset", name = "imprimante", v = 2, ts = os.time(), ttl = 300,
+      records = { { type = 28, ttl = 300, rdata = "20001234000000000000000000000099" },
+                  { type = 1, ttl = 300, rdata = "c0a80114" } } })
+    local aaaa = r:handle(query("imprimante.y", 28))
+    assert.are.equal(0, (select(2, r:handle(query("imprimante.y", 28)))))
+    assert.are.equal("20001234000000000000000000000099", crypto.hex_encode(aaaa:sub(-16)))
+    local a, rcode = r:handle(query("imprimante.y", 1))
+    assert.are.equal(0, rcode)
+    assert.are.equal(1, count_answers(a))
+    assert.are.equal("c0a80114", crypto.hex_encode(a:sub(-4)))
+    assert.are.equal("imprimante.y", answer_name(a))
+    -- Même valeur dans une zone locale différente.
+    local rx = resolver.new({ store = s, zone = "x", ttl = 300 })
+    assert.are.equal("c0a80114", crypto.hex_encode(rx:handle(query("imprimante.x", 1)):sub(-4)))
+    assert.are.equal("20001234000000000000000000000099", crypto.hex_encode(rx:handle(query("imprimante.x", 28)):sub(-16)))
+    -- NODATA pour un type absent de la valeur.
+    local nodata, nodata_code = r:handle(query("imprimante.y", 16))
+    assert.are.equal(0, nodata_code)
+    assert.are.equal(0, count_answers(nodata))
+  end)
   it("retourne NXDOMAIN pour l'apex de la zone", function()
     local response, rcode
     r:handle_async(query("y", 28), function(rep, rc) response, rcode = rep, rc end)

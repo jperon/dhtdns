@@ -51,6 +51,49 @@ describe("records", function()
     local meta = values[records.key "_services._dns-sd._udp"]
     assert.are.equal("_http._tcp", meta.entries[string.rep("a", 40) .. "|_http._tcp"].records[1].target)
   end)
+  it("encode une IPv4 en pur Lua", function()
+    assert.are.equal("\192\168\1\20", records.encode_a "192.168.1.20")
+    assert.are.equal("\0\0\0\0", records.encode_a "0.0.0.0")
+    assert.are.equal("\255\255\255\255", records.encode_a "255.255.255.255")
+    assert.has_error(function() records.encode_a "300.1.1.1" end)
+    assert.has_error(function() records.encode_a "1.2.3" end)
+    assert.has_error(function() records.encode_a "1.2.3.4.5" end)
+    assert.has_error(function() records.encode_a "a.b.c.d" end)
+    assert.has_error(function() records.encode_a "1..2.3" end)
+    assert.has_error(function() records.encode_a "192.168.1.20." end)
+    assert.has_error(function() records.encode_a ".192.168.1.20" end)
+    assert.has_error(function() records.encode_a "::1" end)
+    assert.has_error(function() records.encode_a(nil) end)
+  end)
+  it("publie les [[hosts]] sous leur propre clé relative", function()
+    local id = string.rep("a", 40)
+    local values = records.build { host = "peron", address = "200:1:db8::1", origin = id, ttl = 300, ts = 1234,
+      services = { { name = "_ipp._tcp", port = 631, instance = "imprimante", target = "imprimante" } },
+      hosts = { { name = "imprimante", address = "200:1234::1", address4 = "192.168.1.20" } } }
+    local extra = values[records.key "imprimante"]
+    assert.are.equal("rrset", extra.kind)
+    assert.are.equal("imprimante", extra.name)
+    assert.are.equal(2, extra.v)
+    assert.are.equal(id, extra.origin)
+    assert.are.equal(300, extra.ttl)
+    assert.are.equal(1234, extra.ts)
+    assert.are.equal(2, #extra.records)
+    assert.are.equal(28, extra.records[1].type)
+    assert.are.equal(16, #crypto.hex_decode(extra.records[1].rdata))
+    assert.are.equal(1, extra.records[2].type)
+    assert.are.equal("\192\168\1\20", crypto.hex_decode(extra.records[2].rdata))
+    -- Le service DNS-SD pointe bien sur ce nom.
+    local srv = values[records.key "imprimante._ipp._tcp"]
+    assert.are.equal("imprimante", srv.records[1].target)
+  end)
+  it("publie en A seul un [[hosts]] sans IPv6", function()
+    local values = records.build { host = "peron", address = "200:1:db8::1", origin = string.rep("a", 40), ttl = 300,
+      hosts = { { name = "nas", address4 = "10.0.0.9" } } }
+    local extra = values[records.key "nas"]
+    assert.are.equal(1, #extra.records)
+    assert.are.equal(1, extra.records[1].type)
+    assert.are.equal("\10\0\0\9", crypto.hex_decode(extra.records[1].rdata))
+  end)
   it("encode les utilitaires", function()
     assert.are.equal(16, #records.encode_aaaa "200:1:db8::1")
     assert.are.equal(4, #records.encode_txt { a = "b" })

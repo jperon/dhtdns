@@ -103,6 +103,7 @@ publish = (node, store_obj, cfg, id, state) ->
     origin: id
     ttl: cfg.dns.ttl
     services: services
+    hosts: cfg.hosts
     ts: os.time!
   }
   state.reached = 0 if state

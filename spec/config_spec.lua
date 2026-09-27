@@ -95,6 +95,80 @@ target = "peron"
     assert.is_truthy(tostring(err):match("label simple"), tostring(err))
     os.remove(path)
   end)
+  it("charge des entrées [[hosts]] valides", function()
+    local path = temp_config([==[
+[host]
+name = "peron"
+[group]
+psk = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+[[hosts]]
+name = "imprimante"
+address = "200:1234::1"
+address4 = "192.168.1.20"
+[[hosts]]
+name = "nas"
+address4 = "10.0.0.9"
+]==])
+    local cfg = assert(config.load(path))
+    assert.are.equal(2, #cfg.hosts)
+    assert.are.equal("imprimante", cfg.hosts[1].name)
+    assert.are.equal("200:1234::1", cfg.hosts[1].address)
+    assert.are.equal("192.168.1.20", cfg.hosts[1].address4)
+    assert.are.equal("nas", cfg.hosts[2].name)
+    assert.is_nil(cfg.hosts[2].address)
+    os.remove(path)
+  end)
+  it("expose une liste hosts vide par défaut", function()
+    local path = temp_config('[host]\nname = "peron"\n[group]\npsk = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"\n')
+    local cfg = assert(config.load(path))
+    assert.are.same({}, cfg.hosts)
+    os.remove(path)
+  end)
+  it("rejette une entrée [[hosts]] sans nom", function()
+    local path = temp_config('[host]\nname = "peron"\n[group]\npsk = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"\n[[hosts]]\naddress4 = "192.168.1.20"\n')
+    local ok, err = pcall(config.load, path)
+    assert.is_false(ok)
+    assert.is_truthy(tostring(err):match("hosts.name est requis"), tostring(err))
+    os.remove(path)
+  end)
+  it("rejette une entrée [[hosts]] sans adresse", function()
+    local path = temp_config('[host]\nname = "peron"\n[group]\npsk = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"\n[[hosts]]\nname = "imprimante"\n')
+    local ok, err = pcall(config.load, path)
+    assert.is_false(ok)
+    assert.is_truthy(tostring(err):match("address"), tostring(err))
+    os.remove(path)
+  end)
+  it("rejette une address4 IPv4 invalide", function()
+    local path = temp_config('[host]\nname = "peron"\n[group]\npsk = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"\n[[hosts]]\nname = "imprimante"\naddress4 = "300.1.1.1"\n')
+    local ok, err = pcall(config.load, path)
+    assert.is_false(ok)
+    assert.is_truthy(tostring(err):match("address4"), tostring(err))
+    os.remove(path)
+  end)
+  it("rejette un [[hosts]] dont le nom contient un point", function()
+    local path = temp_config('[host]\nname = "peron"\n[group]\npsk = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"\n[[hosts]]\nname = "a.b"\naddress4 = "192.168.1.20"\n')
+    local ok, err = pcall(config.load, path)
+    assert.is_false(ok)
+    assert.is_truthy(tostring(err):match("label simple"), tostring(err))
+    os.remove(path)
+  end)
+  it("rejette un [[hosts]] dont le nom égale host.name", function()
+    local path = temp_config('[host]\nname = "peron"\n[group]\npsk = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"\n[[hosts]]\nname = "peron"\naddress4 = "192.168.1.20"\n')
+    local ok, err = pcall(config.load, path)
+    assert.is_false(ok)
+    assert.is_truthy(tostring(err):match("ne peut pas être"), tostring(err))
+    os.remove(path)
+  end)
+  it("rejette toute address4 qui n'est pas une IPv4 pointée", function()
+    local psk = '[host]\nname = "peron"\n[group]\npsk = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"\n'
+    for _, bad in ipairs { "1.2.3", "1.2.3.4.5", "1..2.3", "1.2.3.4.", "a.b.c.d", "::1" } do
+      local path = temp_config(psk .. '[[hosts]]\nname = "imprimante"\naddress4 = "' .. bad .. '"\n')
+      local ok, err = pcall(config.load, path)
+      assert.is_false(ok, bad)
+      assert.is_truthy(tostring(err):match("address4"), tostring(err))
+      os.remove(path)
+    end
+  end)
   it("réduit à son premier label un node.name FQDN utilisé par défaut", function()
     local path = temp_config('[node]\nname = "a.b.c"\n[group]\npsk = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"\n')
     local cfg = assert(config.load(path))

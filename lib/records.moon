@@ -25,6 +25,24 @@ encode_aaaa = (address) ->
   out = ffi.new "unsigned char[16]"
   assert ffi.C.inet_pton(10, address, out) == 1, "adresse IPv6 invalide"
   ffi.string out, 16
+-- IPv4 : pur Lua, aucune primitive native (l'imprimante peut être hors
+-- Yggdrasil, mais l'encodage n'a rien à voir avec le réseau).
+-- IPv4 : pur Lua, aucune primitive native (une imprimante peut être hors
+-- Yggdrasil, l'encodage n'a rien à voir avec le réseau).
+encode_a = (address) ->
+  invalid = "adresse IPv4 invalide: " .. tostring(address)
+  assert type(address) == "string", invalid
+  assert not string.match(address, "^%.") and not string.match(address, "%.$"), invalid
+  pieces = {}
+  for piece in string.gmatch address, "[^%.]+"
+    table.insert pieces, piece
+  assert #pieces == 4, invalid
+  out = {}
+  for i = 1, 4
+    piece = pieces[i]
+    assert string.match(piece, "^%d+$") and tonumber(piece) <= 255, invalid
+    table.insert out, string.char(tonumber piece)
+  table.concat out
 encode_txt = (txt) ->
   out = {}
   for key, value in pairs txt or {}
@@ -99,6 +117,15 @@ build = (opts) ->
   ts = opts.ts or os.time!
   values = {}
   values[key(host)] = value_rrset(host, opts.origin, ttl, { rr(28, ttl, crypto.hex_encode encode_aaaa(opts.address)) }, ts)
+  -- Noms publiés pour des machines SANS dhtdns : mêmes `origin`, `ttl` et
+  -- `ts` que le reste, mais une clé par nom (SPEC.md §9).
+  for extra in *opts.hosts or {}
+    host_records = {}
+    if extra.address and extra.address ~= ""
+      table.insert host_records, rr(28, ttl, crypto.hex_encode encode_aaaa(extra.address))
+    if extra.address4 and extra.address4 ~= ""
+      table.insert host_records, rr(1, ttl, crypto.hex_encode encode_a(extra.address4))
+    values[key(extra.name)] = value_rrset(extra.name, opts.origin, ttl, host_records, ts)
   for service in *opts.services or {}
     target = service.target or host
     instance = service.instance or host
@@ -125,4 +152,4 @@ merge_set = (old, new, now) ->
         result[id] = entry
   result
 
-{ :key, :FORMAT_VERSION, :encode_aaaa, :encode_txt, :build, :merge_set }
+{ :key, :FORMAT_VERSION, :encode_aaaa, :encode_a, :encode_txt, :build, :merge_set }
