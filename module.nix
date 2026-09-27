@@ -54,8 +54,13 @@ in {
     nodeName = lib.mkOption { type = lib.types.str; default = config.networking.hostName; };
     hostName = lib.mkOption {
       type = lib.types.str;
-      default = cfg.nodeName;
-      defaultText = "services.dhtdns.nodeName";
+      # Le nom publié doit être un label simple : la clé DHT porte le nom
+      # relatif. `networking.hostName` est souvent un FQDN (`a.b`), on n'en
+      # retient que le premier label — comme le fait `lib/config.moon` pour
+      # le nom par défaut. Un `hostName` explicite reste, lui, refusé s'il
+      # contient un point (voir l'assertion en fin de module).
+      default = builtins.head (lib.splitString "." cfg.nodeName);
+      defaultText = "lib.head (lib.splitString \".\" services.dhtdns.nodeName)";
       description = "Nom d'hôte publié : label simple sans point (FQDN = hostName.zone).";
     };
     ifName = lib.mkOption { type = lib.types.str; default = "tun0"; };
@@ -173,15 +178,20 @@ in {
     # NB : l'ancienne forme « lib.mkForce (config...or []) ++ [...] » était
     # invalide (++ sur le wrapper override, et auto-référence récursive).
     systemd.services.yggdrasil.wants = [ "dhtdns-route.service" ];
-  };
 
-  # Format v2 : la clé DHT porte le nom relatif, donc un nom d'hôte contenant
-  # un point serait ambigu. On refuse ici plutôt que de laisser le démon
-  # échouer au chargement de sa configuration.
-  assertions = [
-    {
-      assertion = !(lib.hasInfix "." cfg.hostName);
-      message = "services.dhtdns.hostName doit être un label simple sans point, obtenu \"${cfg.hostName}\".";
-    }
-  ];
+    # Format v2 : la clé DHT porte le nom relatif, donc un nom d'hôte contenant
+    # un point serait ambigu. On refuse ici plutôt que de laisser le démon
+    # échouer au chargement de sa configuration. L'assertion ne porte que sur
+    # la valeur effective : par défaut `hostName` est déjà réduit à son
+    # premier label, donc seul un `hostName` explicite peut la déclencher.
+    # NB : dans l'attribut `config` explicite, comme ici, `assertions` doit
+    # être déclaré à l'intérieur — en dehors, le système de modules le
+    # refuse (« unsupported attribute `assertions` »).
+    assertions = [
+      {
+        assertion = !(lib.hasInfix "." cfg.hostName);
+        message = "services.dhtdns.hostName doit être un label simple sans point, obtenu \"${cfg.hostName}\".";
+      }
+    ];
+  };
 }
