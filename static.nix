@@ -1,13 +1,21 @@
-{ lib, pkgs, source ? ./. }:
+# `targetPkgs` selects the platform whose libc, LuaJIT, Monocypher and
+# compiler are linked in. It defaults to the host's pkgs, so the x86_64
+# build is unchanged; pass a cross package set (e.g.
+# `pkgsCross.aarch64-multiplatform`) to cross-build. The *build tools*
+# (luajit, moonc) are always taken from the host `pkgs`: they run during
+# the build, they are not linked into the binary.
+{ lib, pkgs, targetPkgs ? pkgs, source ? ./. }:
 
 let
-  musl = pkgs.pkgsMusl;
-  static = pkgs.pkgsStatic;
+  static = targetPkgs.pkgsStatic;
   luajit = static.luajit;
   luajitBuild = pkgs.luajit;
   moonscript = pkgs.luajitPackages.moonscript;
   dkjson = pkgs.luajitPackages.dkjson;
-  monocypher = musl.monocypher;
+  # `static.monocypher` builds a shared library and fails to link; the
+  # musl (non-"static") variant is the one that ships `lib/libmonocypher.a`.
+  monocypher = targetPkgs.pkgsMusl.monocypher;
+  cc = "${static.stdenv.cc}/bin/${static.stdenv.cc.targetPrefix}gcc";
 in
 static.stdenv.mkDerivation {
   pname = "dhtdns";
@@ -55,7 +63,7 @@ static.stdenv.mkDerivation {
     printf 'dkjson=%s\n' embedded/dkjson.lua >> embedded/modules.list
 
     ${luajitBuild}/bin/luajit embed.lua embedded_sources.c embedded_sources.h embedded/modules.list
-    ${static.stdenv.cc}/bin/x86_64-unknown-linux-musl-gcc \
+    ${cc} \
       -static \
       -I${static.stdenv.cc}/include \
       -I${luajit}/include/luajit-2.1 \
@@ -80,6 +88,6 @@ static.stdenv.mkDerivation {
     description = "Peer-to-peer DNS service for Yggdrasil, with embedded LuaJIT, Monocypher, and libc";
     license = lib.licenses.mit;
     mainProgram = "dhtdns";
-    platforms = [ "x86_64-linux" ];
+    platforms = [ "x86_64-linux" "aarch64-linux" ];
   };
 }
