@@ -46,6 +46,10 @@ Règles absolues :
 - Ajouter toute primitive native nouvelle **dans les deux** backends, exposée
   sous le même nom.
 - Ne pas utiliser `jit.*` : indisponible sous Cosmo.
+- `lib/socks5udp.moon` reste en **pur Lua** (ni FFI ni primitive native) : il
+  est partagé par les deux backends. Son formatage d'adresse reste la forme
+  canonique RFC 5952 (identique à `inet_ntop`) : la DHT compare les adresses
+  en texte.
 
 ## Crypto
 
@@ -57,7 +61,7 @@ Règles absolues :
 
 ## Tests
 
-- Garder `busted spec` vert : **109 tests** après toute modification.
+- Garder `busted spec` vert : **117 tests** après toute modification.
 - Couche Cosmo : `nix build .#cosmo` (build pur), puis `--selftest`
   (**17/17**), puis `cosmo/two-nodes.sh` (**PASS**).
 - Ne jamais annoncer un succès sans avoir exécuté la commande et vérifié sa
@@ -79,6 +83,13 @@ Règles absolues :
 - L'APE fat ne s'exécute pas depuis un store en lecture seule (auto-réécriture)
   : le copier hors du store, ou utiliser le loader.
 
+## Lanceur statique
+
+- `launcher.c` n'accepte que des adresses d'écoute **IPv6** :
+  `parse_endpoint2` appelle `inet_pton(AF_INET6)`, donc
+  `dns.listen = "127.0.0.1"` échoue avec « invalid IPv6 endpoint ». Écrire
+  `::1`. (Le backend Cosmo accepte l'IPv4.)
+
 ## Module NixOS
 
 - Option `services.dhtdns.variant` : `cosmo` par défaut, `static` = musl.
@@ -94,9 +105,11 @@ Règles absolues :
 ## Commandes utiles
 
 - `moonc -p` — précompiler un `.moon` vers stdout.
-- `busted spec` — suite de tests Lua (109).
+- `busted spec` — suite de tests Lua (117).
 - `nix build .#cosmo` — APE x86_64 (build pur).
 - `nix build .#static` — binaire statique musl x86_64.
+- `nix build .#static-aarch64` — binaire statique musl aarch64 (sortie
+  définie seulement sur `x86_64-linux`, cf. `flake.nix`).
 - `cosmo/build.sh` — construire `dhtdns.com` hors Nix.
 - `cosmo/two-nodes.sh` — test de bout en bout à deux nœuds.
 - `nix flake update dhtdns` — (exécuter dans `/etc/nixos`) repinner l'input

@@ -179,6 +179,19 @@ powershell -ExecutionPolicy Bypass -File install-windows.ps1 -Uninstall
 répertoire d'installation n'est pas supprimé : la clé de groupe et
 `node.id` y restent.
 
+### Android
+
+La cible `nix build .#static-aarch64` croise depuis `x86_64-linux` un binaire
+statique musl aarch64 ; la sortie n'est définie que sur ce système (cf.
+`flake.nix`).
+
+Sous Android, dhtdns tourne dans l'application
+`~/programmes/android/yggdrasil-ng-android`, qui l'empaquette sous le nom
+`libdhtdns.so` et écrit le `config.toml` à chaque démarrage. L'application y
+passe `node.address` explicitement : la lecture de `/proc/net/if_inet6` est
+interdite aux applications. En mode proxy SOCKS, elle écrit aussi
+`socks5_udp` (voir plus bas) et fixe `listen = "::1"`.
+
 ## Configuration
 
 Hors du module NixOS, la configuration est un fichier TOML. Copiez
@@ -237,6 +250,25 @@ Quelques précisions :
   `_http._tcp.y`.
 - `node.id` contient l'identifiant du nœud (40 caractères hexadécimaux). Le
   fichier est créé s'il est absent.
+- Le lanceur statique (`launcher.c`) n'accepte que des adresses d'écoute
+  **IPv6** : `dns.listen = "127.0.0.1"` y échoue avec « invalid IPv6
+  endpoint », écrire `::1`. Le backend Cosmo accepte l'IPv4.
+
+### Passerelle SOCKS5 UDP
+
+`node.socks5_udp = "[ipv6]:port"` (validé dans `lib/config.moon`, utilisé
+dans `lib/dht.moon`) fait envoyer toute la sortie de la DHT, encapsulée au
+format datagramme SOCKS5 (RFC 1928 §7), à cette passerelle locale ; la socket
+DHT n'accepte alors que les datagrammes venant de cette passerelle.
+
+Usage : Android en mode proxy SOCKS — l'application Yggdrasil fournit la
+passerelle (par exemple `[::1]:5355`), et dhtdns écoute de son côté sur
+`listen = "::1"`.
+
+```toml
+[node]
+# socks5_udp = "[::1]:5355"
+```
 
 ### Publier une machine sans dhtdns
 
@@ -333,12 +365,14 @@ Le démon :
 | Cible | Description |
 | --- | --- |
 | `.#static` | Binaire statique `x86_64-linux` : LuaJIT et Monocypher embarqués. |
+| `.#static-aarch64` | Binaire statique musl aarch64, croisé depuis `x86_64-linux` (sortie définie seulement sur ce système). |
 | `.#cosmo` | APE x86-64 : un seul fichier exécutable sur Linux, macOS et Windows, Lua 5.4 et crypto embarquées. |
 | `.#cosmo-aarch64` | APE mono-architecture pour ARM64 (Apple Silicon, ARM64 Linux). |
 | `.#cosmo-fat` | APE « fat » : un unique fichier exécutable à la fois sur x86-64 et aarch64. |
 
 ```console
 $ nix build .#static
+$ nix build .#static-aarch64
 $ nix build .#cosmo
 $ nix build .#cosmo-aarch64
 $ nix build .#cosmo-fat
@@ -365,6 +399,8 @@ l'exécuter.
 - `lib/records.moon` : construction et fusion des enregistrements DNS-SD.
 - `lib/dns.moon` : encodage et décodage DNS.
 - `lib/transport.moon` : sockets UDP et boucle `poll(2)`.
+- `lib/socks5udp.moon` : encapsulation des datagrammes DHT au format SOCKS5
+  (RFC 1928 §7), en pur Lua partagé par les deux backends.
 - `lib/resolver.moon` : résolution locale, DHT et cache.
 - `lib/net.moon` : formatage et conversion des adresses IPv6.
 - `lib/fs.moon` : accès au système de fichiers et nom d'hôte.

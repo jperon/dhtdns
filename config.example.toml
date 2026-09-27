@@ -8,6 +8,7 @@ if_name = "tun0"
 listen = "::"
 port = 5354
 # address = "200:..."           # optionnel ; sinon détecté sur if_name
+# socks5_udp = "[::1]:5355"     # passerelle SOCKS5 UDP locale (mode proxy)
 
 [group]
 psk_file = "/var/lib/dhtdns/psk"

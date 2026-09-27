@@ -11,6 +11,13 @@ lib/*.lua
 embedded_sources.c
 embedded_sources.h
 
+# Liens de création Nix (`nix build`)
+/result
+/result-*
+
+# Sauvegardes Android (adb backup)
+*.ab
+
 # Artefacts et état local
 *.log
 node.id
