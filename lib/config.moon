@@ -47,6 +47,10 @@ load = (path) ->
   name = host.name or node.name
   if not name or name == "" then name = node.name
   assert type(name) == "string" and name ~= "", "config: host.name est requis"
+  -- Format v2 : la zone est un choix local de chaque membre, et la clé DHT
+  -- porte le nom *relatif*. Un nom contenant un point produirait une clé
+  -- ambiguë (`a.b` -> `a.b` relatif dans la zone `x`, `a` sous `b.x`).
+  assert not string.match(name, "[%.]"), "config: host.name doit être un label simple sans point, obtenu \"" .. name .. "\""
   assert type(node.port) == "number" and node.port == math.floor(node.port) and node.port > 0 and node.port < 65536, "config: node.port invalide"
   assert type(dns.port) == "number" and dns.port == math.floor(dns.port) and dns.port > 0 and dns.port < 65536, "config: dns.port invalide"
   for service in *services
