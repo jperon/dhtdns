@@ -17,11 +17,11 @@ peers = []
 [dns]
 listen = "127.0.0.1"
 port = 8053
-zone = "y"
+zone = "y"                      # zone servie localement : choix de ce membre
 ttl = 300
 
 [host]
-name = "peron"                  # FQDN = "<name>.<zone>"
+name = "peron"                  # label simple sans point ; FQDN = "<name>.<zone>"
 
 [[services]]
 name = "_http._tcp"

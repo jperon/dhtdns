@@ -2,7 +2,15 @@
 
 `dhtdns` est un service DNS pair-à-pair pour le réseau Yggdrasil. Les nœuds
 échangent leurs enregistrements dans une DHT Kademlia et publient des adresses
-`AAAA`, ainsi que des services DNS-SD (`SRV`, `TXT`, `PTR`), dans la zone `.y`.
+`AAAA`, ainsi que des services DNS-SD (`SRV`, `TXT`, `PTR`).
+
+La zone servie (`zone`, `y` par défaut) est un **choix local de chaque
+membre** : elle n'entre pas dans la clé DHT. Deux membres de zones différentes
+se résolvent donc mutuellement — le nœud en zone `x` interroge `tb.x`, et le
+nœud en zone `y` interroge `ta.y`, alors que les deux nœuds ont publié le
+même couple nom/adresse. Le format de publication est incompatible avec les
+versions antérieures : tous les membres d'un groupe doivent être mis à jour
+ensemble.
 
 ## Fonctionnement en bref
 
@@ -71,7 +79,7 @@ Options principales :
 | `port` | `5354` | Port UDP du nœud. |
 | `peers` | `[ ]` | Pairs contactés au démarrage, au format `"[adresse]:port"`. |
 | `pskFile` | `/var/lib/dhtdns/psk` | Fichier contenant la clé de groupe. |
-| `zone` | `"y"` | Zone DNS servie. |
+| `zone` | `"y"` | Zone DNS servie localement : choix de ce membre. |
 | `ttl` | `300` | Durée de vie des enregistrements, en secondes. |
 | `dnsListen` | `"::1"` | Adresse d'écoute du résolveur DNS. |
 | `dnsPort` | `8053` | Port du résolveur DNS. |
@@ -199,7 +207,7 @@ port = 8053
 zone = "y"
 ttl = 300
 
-# Nom d'hôte publié ; le FQDN vaut "<name>.<zone>"
+# Nom d'hôte publié ; label simple sans point, FQDN = "<name>.<zone>"
 [host]
 name = "ma-machine"
 

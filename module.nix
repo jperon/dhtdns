@@ -56,7 +56,7 @@ in {
       type = lib.types.str;
       default = cfg.nodeName;
       defaultText = "services.dhtdns.nodeName";
-      description = "Nom d'hôte publié (FQDN = hostName.zone).";
+      description = "Nom d'hôte publié : label simple sans point (FQDN = hostName.zone).";
     };
     ifName = lib.mkOption { type = lib.types.str; default = "tun0"; };
     listen = lib.mkOption { type = lib.types.str; default = "::"; };
@@ -174,4 +174,14 @@ in {
     # invalide (++ sur le wrapper override, et auto-référence récursive).
     systemd.services.yggdrasil.wants = [ "dhtdns-route.service" ];
   };
+
+  # Format v2 : la clé DHT porte le nom relatif, donc un nom d'hôte contenant
+  # un point serait ambigu. On refuse ici plutôt que de laisser le démon
+  # échouer au chargement de sa configuration.
+  assertions = [
+    {
+      assertion = !(lib.hasInfix "." cfg.hostName);
+      message = "services.dhtdns.hostName doit être un label simple sans point, obtenu \"${cfg.hostName}\".";
+    }
+  ];
 }

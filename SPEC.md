@@ -65,8 +65,14 @@ dhtdns/
 - **node_id** : 20 octets (160 bits) représentés en hexadécimal minuscule
   (40 caractères). Persistant dans `id_file` (généré aléatoirement au premier
   démarrage).
-- **key DHT** : `BLAKE2b-256` (32 octets) du nom pleinement qualifié en
-  minuscules, encodé hex (64 caractères). Ex. `blake2b("peron.y")`.
+- **clé DHT (format v2)** : `BLAKE2b-256` (32 octets) de `"v2:" .. nom relatif
+  en minuscules`, encodé hex (64 caractères). Le nom **relatif** est le nom
+  *sans* la zone locale : `peron`, `_dhtdns._udp`, `peron._dhtdns._udp`,
+  `_services._dns-sd._udp`. Ex. `blake2b("v2:peron")`. La zone n'entre pas
+  dans la clé : c'est un choix local de chaque membre, deux membres de zones
+  différentes publient donc sous la même clé et se résolvent mutuellement.
+  Le préfixe `v2:` ne sert qu'à séparer ce format du précédent, qui
+  hachait le nom pleinement qualifié : les deux formats sont incompatibles.
 - **adresse** : chaîne `"[<ipv6>]:<port>"` (IPv6 toujours entre crochets).
 - **psk** : 32 octets, fourni en hex (64 caractères) ou lu depuis un fichier.
 
@@ -198,57 +204,78 @@ Tout message invalide, mal authentifié ou expiré est ignoré silencieusement
 
 ## 8. Valeurs stockées
 
-`value` est un objet JSON avec un champ `kind` :
+Format **v2**, incompatible avec les versions antérieures : tous les membres
+d'un groupe doivent être mis à jour ensemble, sans transition. Toute valeur
+porte un champ `v` valant `2`, et un champ `kind`.
+
+Tous les noms sont **relatifs** (sans zone) : `name` ci-dessous est le nom
+relatif, tel qu'il sert de clé DHT (§3).
 
 - `kind = "rrset"` (propriétaire unique) :
   ```json
-  {"kind":"rrset","name":"peron.y","origin":"<node_id>","seq":1,
+  {"kind":"rrset","name":"peron","v":2,"origin":"<node_id>","seq":1,
    "ts":123456,"ttl":300,
    "records":[{"type":28,"ttl":300,"rdata":"<hex>"},
-              {"type":33,"ttl":300,"rdata":"<hex>"}]}
+              {"type":33,"ttl":300,"priority":0,"weight":0,
+               "port":5354,"target":"peron"}]}
   ```
   Remplacement : n'accepter une nouvelle valeur que si `seq` supérieur, ou
   même `origin` avec `ts` plus récent.
 - `kind = "set"` (multi-publiants, ex. PTR DNS-SD) :
   ```json
-  {"kind":"set","name":"_http._tcp.y",
+  {"kind":"set","name":"_http._tcp","v":2,
    "entries":{"<node_id>":{"records":[...],"ts":123456,"ttl":300}}}
   ```
   Fusion : union des entrées ; une entrée expirée (`ts + ttl < now`) est
   retirée. Publication en lecture-modification-écriture (find_value → fusion
   → store).
 
+### AAAA (28), A (1), TXT (16)
+
 `rdata` est le contenu binaire DNS encodé en hex :
+
 - AAAA : 16 octets ;
-- SRV : priorité(2) poids(2) port(2) + nom cible encodé wire ;
-- TXT : une ou plusieurs chaînes précédées de leur longueur ;
-- PTR : nom cible encodé wire.
+- A : 4 octets ;
+- TXT : une ou plusieurs chaînes précédées de leur longueur.
+
+### PTR (12) et SRV (33), structurés
+
+PTR et SRV ne portent **pas** de `rdata` : la cible est stockée en clair,
+sous sa forme **relative**, et c'est le résolveur qui l'encode dans sa zone
+locale (§15). Un rdata binaire figerait la zone de l'auteur et ferait échouer
+la résolution croisée entre zones différentes.
+
+- PTR : `{"type":12,"ttl":300,"target":"<cible relative>"}` ;
+- SRV : `{"type":33,"ttl":300,"priority":0,"weight":0,"port":5354,
+  "target":"<cible relative>"}`.
 
 ## 9. records.moon — publication DNS-SD
 
 `records.build(opts) -> { key -> value }`, où
-`opts = { host, zone, address, origin, ttl, services }` construit toutes les
-valeurs à publier :
+`opts = { host, address, origin, ttl, services, ts }` construit toutes les
+valeurs à publier. **Aucun champ `zone`** : les noms produits sont relatifs
+(§8).
 
-- `AAAA` à `<host>.<zone>` (`rrset`) — adresse IPv6 Yggdrasil locale.
+- `AAAA` à `<host>` (`rrset`) — adresse IPv6 Yggdrasil locale.
 - Pour chaque service `_svc._tcp` (instance par défaut = `host`) :
-  - PTR `_svc._tcp.<zone>` → `<instance>._svc._tcp.<zone>` (`set`) ;
-  - SRV `<instance>._svc._tcp.<zone>` → cible `<target>.<zone>`:`port` (`rrset`) ;
-  - TXT `<instance>._svc._tcp.<zone>` → paires `clé=valeur` (`rrset`) ;
-  - PTR `_services._dns-sd._udp.<zone>` → `_svc._tcp.<zone>` (`set`).
+  - PTR `_svc._tcp` → `<instance>._svc._tcp` (`set`) ;
+  - SRV `<instance>._svc._tcp` → cible `<target>`:`port` (`rrset`) ;
+  - TXT `<instance>._svc._tcp` → paires `clé=valeur` (`rrset`) ;
+  - PTR `_services._dns-sd._udp` → `_svc._tcp` (`set`).
 
-Fonctions utilitaires : `encode_name`, `encode_txt`, `encode_srv`,
-`encode_aaaa`, et la fusion `merge_set(old, new, now)`.
+Fonctions utilitaires : `encode_txt`, `encode_aaaa`, et la fusion
+`merge_set(old, new, now)`. L'encodage wire des noms n'est plus de son
+ressort : c'est le rôle du résolveur (§15).
 
 ### Service `_dhtdns._udp`
 
 Chaque nœud publie en plus, sans configuration, un service synthétique
 `_dhtdns._udp` dont l'instance et la cible sont le nom d'hôte du nœud :
 
-- PTR `_dhtdns._udp.<zone>` → `<host>._dhtdns._udp.<zone>` (`set`) ;
-- SRV `<host>._dhtdns._udp.<zone>` → `<host>.<zone>:<node.port>` (`rrset`) ;
-- TXT `<host>._dhtdns._udp.<zone>` → `v=1` et `id=<node_id>` (`rrset`) ;
-- PTR `_services._dns-sd._udp.<zone>` → `_dhtdns._udp.<zone>` (`set`).
+- PTR `_dhtdns._udp` → `<host>._dhtdns._udp` (`set`) ;
+- SRV `<host>._dhtdns._udp` → `<host>`:`node.port` (`rrset`) ;
+- TXT `<host>._dhtdns._udp` → `v=1` et `id=<node_id>` (`rrset`) ;
+- PTR `_services._dns-sd._udp` → `_dhtdns._udp` (`set`).
 
 Interroger `_dhtdns._udp.<zone>` en PTR donne donc la liste des nœuds connus,
 et le TXT de chaque instance porte son identité. Le mot-clé `age` est ajouté
@@ -345,16 +372,27 @@ expirées) ; `store\put(key, value)` ; `store\delete(key)` ;
 `resolver.handle(query) -> réponse DNS | nil` :
 
 1. `dns.parse_query` ; ne traiter que les classes `IN`.
-2. Retirer le suffixe de zone (ex. `.y`) pour obtenir le nom de clé
-   (le nom complet sert au calcul de `key`).
-3. Chercher dans le store local (cache des valeurs DHT).
-4. Si absent, `dht\get` avec timeout global (~2 s), puis mettre en cache
+2. Refuser tout nom qui n'est pas dans la zone locale (`name == zone` ou
+   `name` finissant par `.<zone>`) — SERVFAIL, sauf l'apex qui est traité
+   ci-dessous.
+3. Ramener le nom demandé à sa forme **relative** : `peron.x` → `peron`.
+   Cette forme est la clé DHT (§3) et le nom stocké dans les valeurs (§8).
+   L'apex `zone` seul n'a pas de forme relative et vaut `NXDOMAIN`.
+4. Chercher dans le store local (cache des valeurs DHT).
+5. Si absent, `dht\get` avec timeout global (~2 s), puis mettre en cache
    (entrée `rrset` ou `set`).
-5. Sélectionner les enregistrements du type demandé ; renvoyer `NODATA` si
+6. Sélectionner les enregistrements du type demandé ; renvoyer `NODATA` si
    le nom existe mais pas le type, `NXDOMAIN` sinon.
-6. Pour les `set`, agréger toutes les entrées non expirées, sans doublon :
-   un couple (type, rdata) présent dans plusieurs entrées n'est renvoyé qu'une
-   fois, avec le TTL restant le plus grand (RFC 2181 §5).
+7. Construire la réponse : le **nom de réponse est réécrit dans la zone
+   locale**, `relative .. "." .. zone` — c'est-à-dire le nom demandé, tel que
+   la zone locale le voit. PTR et SRV, stockés en forme structurée (§8),
+   sont encodés ici sur la cible réécrite : PTR →
+   `dns.encode_name(target .. "." .. zone)`, SRV →
+   `u16(priority) .. u16(weight) .. u16(port) .. dns.encode_name(target .. "." .. zone)`.
+   Les autres types reprennent `hex_decode(rdata)`.
+8. Pour les `set`, agréger toutes les entrées non expirées, sans doublon :
+   un couple (type, rdata encodé) présent dans plusieurs entrées n'est renvoyé
+   qu'une fois, avec le TTL restant le plus grand (RFC 2181 §5).
 
 `handle_async(data, cb)` suit le même chemin, mais **interroge le DHT en
 premier** dès qu'un `dht` est fourni : le store persistant n'est qu'un repli.
@@ -393,7 +431,7 @@ décroît avec le temps).
 ### TXT `age` (RFC 6763 §6)
 
 Pour un enregistrement `TXT` (type 16) appartenant à un `rrset` dont le nom
-se termine par `._dhtdns._udp.<zone>`, le resolver ajoute à la fin du rdata
+**relatif** se termine par `._dhtdns._udp`, le resolver ajoute à la fin du rdata
 une chaîne de caractères supplémentaire `age=<N>` (octet de longueur puis
 texte), avec `N = max(0, now - ts)` en secondes, `ts` étant l'horodatage de
 la dernière publication vue par le nœud interrogé. Aucun autre TXT n'est
@@ -427,7 +465,7 @@ zone = "y"
 ttl = 300
 
 [host]
-name = "peron"                 # FQDN = "<name>.<zone>"
+name = "peron"                 # label simple, sans point ; FQDN = "<name>.<zone>"
 
 [[services]]
 name = "_http._tcp"
@@ -439,6 +477,12 @@ txt = { path = "/" }
 `config.load(path) -> cfg` ; `cfg.zone`, `cfg.host_fqdn`, etc. Vérifier la
 présence d'une PSK, la validité des adresses de peers, l'unicité des noms de
 services.
+
+`host.name` doit être un **label simple**, sans point : la clé DHT porte le
+nom relatif (§3), donc `"a.b"` serait ambigu — `a.b` dans la zone `x`, ou
+`a` sous `b.x`. Un nom contenant un point est refusé au chargement, avec un
+message nommant la valeur obtenue. Le même jour, `node.name` (utilisé quand
+`host.name` est absent ou vide) est soumis à la même contrainte.
 
 ## 17. dhtdns.moon — daemon et CLI
 
