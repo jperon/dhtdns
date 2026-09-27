@@ -95,4 +95,14 @@ target = "peron"
     assert.is_truthy(tostring(err):match("label simple"), tostring(err))
     os.remove(path)
   end)
+  it("réduit à son premier label un node.name FQDN utilisé par défaut", function()
+    local path = temp_config('[node]\nname = "a.b.c"\n[group]\npsk = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"\n')
+    local cfg = assert(config.load(path))
+    assert.are.equal("a", cfg.host.name)
+    assert.are.equal("a.y", cfg.host_fqdn)
+    -- node.name reste le nom complet : c'est l'identité du nœud, pas celle
+    -- de l'hôte publié.
+    assert.are.equal("a.b.c", cfg.node.name)
+    os.remove(path)
+  end)
 end)

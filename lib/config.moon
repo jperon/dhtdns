@@ -44,13 +44,20 @@ load = (path) ->
     node.name = fs.hostname!
   host = parsed.host or {}
   services = parsed.services or {}
-  name = host.name or node.name
-  if not name or name == "" then name = node.name
-  assert type(name) == "string" and name ~= "", "config: host.name est requis"
   -- Format v2 : la zone est un choix local de chaque membre, et la clé DHT
   -- porte le nom *relatif*. Un nom contenant un point produirait une clé
   -- ambiguë (`a.b` -> `a.b` relatif dans la zone `x`, `a` sous `b.x`).
-  assert not string.match(name, "[%.]"), "config: host.name doit être un label simple sans point, obtenu \"" .. name .. "\""
+  -- Un `host.name` explicite contenant un point est donc refusé. Un nom
+  -- *par défaut*, lui, vient de `node.name` — ou du hostname système, qui est
+  -- souvent un FQDN (`jprn.example.org`) : on n'en retient que le premier
+  -- label, ce n'est pas une erreur de configuration.
+  -- Un nom par défaut est réduit à son premier label ; un `host.name`
+  -- explicite contenant un point est refusé.
+  name = host.name
+  if not name or name == ""
+    name = (node.name or "")\match "^[^%.]+"
+  assert type(name) == "string" and not string.match(name, "[%.]"), "config: host.name doit être un label simple sans point, obtenu \"" .. tostring(name) .. "\""
+  assert type(name) == "string" and name ~= "", "config: host.name est requis"
   assert type(node.port) == "number" and node.port == math.floor(node.port) and node.port > 0 and node.port < 65536, "config: node.port invalide"
   assert type(dns.port) == "number" and dns.port == math.floor(dns.port) and dns.port > 0 and dns.port < 65536, "config: dns.port invalide"
   for service in *services

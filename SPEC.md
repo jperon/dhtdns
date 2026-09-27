@@ -480,9 +480,14 @@ services.
 
 `host.name` doit être un **label simple**, sans point : la clé DHT porte le
 nom relatif (§3), donc `"a.b"` serait ambigu — `a.b` dans la zone `x`, ou
-`a` sous `b.x`. Un nom contenant un point est refusé au chargement, avec un
-message nommant la valeur obtenue. Le même jour, `node.name` (utilisé quand
-`host.name` est absent ou vide) est soumis à la même contrainte.
+`a` sous `b.x`. Un `host.name` explicite contenant un point est refusé au
+chargement, avec un message nommant la valeur obtenue.
+
+Quand `[host] name` est absent ou vide, le nom vient de `node.name`, lui-même
+par défaut le hostname système — qui est souvent un FQDN
+(`jprn.example.org`). Ce nom **par défaut** n'est pas une erreur de
+configuration : il est réduit à son premier label (`jprn`). Seul le nom
+*publié* est concerné : `node.name` conserve sa valeur complète.
 
 ## 17. dhtdns.moon — daemon et CLI
 
