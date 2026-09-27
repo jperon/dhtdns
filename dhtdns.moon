@@ -99,7 +99,6 @@ publish = (node, store_obj, cfg, id, state) ->
     table.insert services, service
   values = records.build {
     host: cfg.host.name
-    zone: cfg.dns.zone
     address: cfg.node.address
     origin: id
     ttl: cfg.dns.ttl
@@ -114,24 +113,31 @@ publish = (node, store_obj, cfg, id, state) ->
       io.stderr\write "publication " .. key .. " (" .. tostring(count) .. ")\n" if verbose
   values
 
-print_type = (value, rtype) ->
+-- En v2, PTR et SRV ne portent plus de rdata : le nom cible est stocké
+-- *relatif* et réécrit dans la zone locale au moment de l'affichage.
+print_type = (value, rtype, zone) ->
   if value
     for record in *value.records or {}
       if record.type == rtype
-        raw = crypto.hex_decode record.rdata
-        if rtype == 28
-          if dhtmod
-            print dhtmod.inet_ntop(10, raw)
-          else if native
-            print native.inet_ntop(10, raw)
-          else
-            ffi = require "ffi"
-            ffi.cdef [[int inet_ntop(int af, const char *src, char *dst, unsigned int size);]]
-            buffer = ffi.new "char[64]"
-            ffi.C.inet_ntop 10, raw, buffer, 64
-            print ffi.string buffer
+        if rtype == 12
+          print record.target .. "." .. zone
+        else if rtype == 33
+          print(record.target .. "." .. zone) .. ":" .. tostring record.port
         else
-          print crypto.hex_encode raw
+          raw = crypto.hex_decode record.rdata
+          if rtype == 28
+            if dhtmod
+              print dhtmod.inet_ntop(10, raw)
+            else if native
+              print native.inet_ntop(10, raw)
+            else
+              ffi = require "ffi"
+              ffi.cdef [[int inet_ntop(int af, const char *src, char *dst, unsigned int size);]]
+              buffer = ffi.new "char[64]"
+              ffi.C.inet_ntop 10, raw, buffer, 64
+              print ffi.string buffer
+          else
+            print crypto.hex_encode raw
   return
 
 resolve = ->
@@ -153,10 +159,17 @@ resolve = ->
       done = true
       loop\stop!
   loop\add_timer 10, finish
+  -- La clé DHT porte le nom relatif : le nom demandé peut être donné avec ou
+  -- sans la zone locale.
+  zone_suffix = "." .. cfg.dns.zone
+  relative = if #name > #zone_suffix and name\sub(-#zone_suffix) == zone_suffix
+    name\sub 1, #name - #zone_suffix
+  else
+    name
   node\bootstrap cfg.group.peers, ->
-    node\get records.key(name), (value) ->
+    node\get records.key(relative), (value) ->
       if value
-        print_type value, wanted_type
+        print_type value, wanted_type, cfg.dns.zone
       else
         io.stderr\write "aucun enregistrement pour " .. name .. "\n"
       finish!
