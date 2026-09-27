@@ -321,7 +321,17 @@ main = ->
     publish node, store_obj, cfg, id
     loop\add_timer cfg.dns.ttl / 2, republish
   loop\add_timer cfg.dns.ttl / 2, republish
-  loop\add_timer 60, => node\tick!
+  -- tick périodique : purge les contacts morts et l'entrepôt, et relance le
+  -- bootstrap tant qu'aucun pair n'a jamais été contacté (réseau pas encore
+  -- prêt au démarrage : portable, VM). `loop\add_timer` n'est pas récursif,
+  -- d'où la ré-armée explicite, comme `republish`.
+  tick = nil
+  tick = =>
+    node\tick!
+    if node\stats!.contacts == 0 and #cfg.group.peers > 0
+      node\bootstrap cfg.group.peers, -> publish node, store_obj, cfg, id
+    loop\add_timer 60, tick
+  loop\add_timer 60, tick
   loop\add_timer 30, => store_obj.save!
   -- Republier dès la fin du bootstrap : la publication initiale ci-dessus
   -- n'atteint personne, la table de routage étant vide avant le bootstrap.
