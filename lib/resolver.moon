@@ -69,17 +69,43 @@ new = (opts) ->
       -- Fraîcheur : le DHT d'abord. `dht\get` sert son stockage local quand la
       -- valeur est encore vivante, sinon il fait un lookup réseau ; le store
       -- persistant n'est qu'un repli (il peut dater).
+      -- Délai global : le lookup DHT peut durer bien plus longtemps que le
+      -- délai des clients (timer 10 s dans dht.moon, requêtes 2 s x 2
+      -- essais). On rend la main au client au bout de `opts.timeout` secondes
+      -- (2 par défaut, SPEC.md §15) : repli sur le store si la valeur est
+      -- vivante, sinon SERVFAIL (RFC 1035 §4.1.1 RCODE 2) pour que le
+      -- client passe au serveur suivant sans attendre. Le résultat DHT tardif
+      -- est ignoré pour cette requête, mais reste mis en cache.
+      loop = opts.loop
+      timer = nil
+      settled = false
+      deliver = (response, rcode) ->
+        return if settled
+        settled = true
+        loop\cancel_timer timer if loop and timer
+        cb response, rcode
+      if loop
+        timer = loop\add_timer opts.timeout or 2, ->
+          return if settled
+          fallback = opts.store and opts.store.get key
+          if fallback
+            response, rcode = resolve fallback, query, os.time!
+            deliver response, rcode
+          else
+            deliver dns.build_response(query, {}, 2), 2
       return opts.dht\get key, (remote) ->
         if remote
           cache key, remote
           response, rcode = resolve remote, query, os.time!
-          return cb response, rcode
+          deliver response, rcode
+          return
         if opts.store
           cached = opts.store.get key
           if cached
             response, rcode = resolve cached, query, os.time!
-            return cb response, rcode
-        cb dns.build_response(query, {}, 3), 3
+            deliver response, rcode
+            return
+        deliver dns.build_response(query, {}, 3), 3
     value = opts.store.get(key) if opts.store
     if value
       response, rcode = resolve value, query, os.time!

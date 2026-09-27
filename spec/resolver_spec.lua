@@ -173,4 +173,50 @@ describe("resolver", function()
     local response = r:handle(query("_divers._udp.y", 12))
     assert.are.equal(2, string.byte(response, 7) * 256 + string.byte(response, 8))
   end)
+  it("handle_async répond SERVFAIL au délai global sans valeur en cache", function()
+    local fired, cancelled = nil, false
+    local loop = {}
+    function loop:add_timer(t, fn) fired = fn return "timer" end
+    function loop:cancel_timer() cancelled = true end
+    local dht = { get = function(self, key, cb) end }
+    local r2 = resolver.new({ store = store.new(nil), dht = dht, loop = loop, zone = "y", ttl = 300 })
+    local response, rcode
+    r2:handle_async(query("lent.y", 28), function(rep, rc) response, rcode = rep, rc end)
+    assert.is_nil(response)
+    fired()
+    assert.are.equal(2, rcode)
+    assert.are.equal(2, string.byte(response, 4) % 16)
+  end)
+  it("handle_async replie sur le store au délai global", function()
+    s.put(records.key("peron.y"), { kind = "rrset", name = "peron.y", ts = os.time(), ttl = 300,
+      records = { { type = 28, ttl = 300, rdata = "20010db8000000000000000000000001" } } })
+    local fired, cancelled = nil, false
+    local loop = {}
+    function loop:add_timer(t, fn) fired = fn return "timer" end
+    function loop:cancel_timer() cancelled = true end
+    local dht = { get = function(self, key, cb) end }
+    local r2 = resolver.new({ store = s, dht = dht, loop = loop, zone = "y", ttl = 300 })
+    local response, rcode
+    r2:handle_async(query("peron.y", 28), function(rep, rc) response, rcode = rep, rc end)
+    fired()
+    assert.are.equal("20010db8000000000000000000000001", require("lib.crypto").hex_encode(response:sub(-16)))
+    assert.are.equal(0, string.byte(response, 4) % 16)
+  end)
+  it("handle_async annule le délai quand le DHT répond d'abord", function()
+    local fired, cancelled = nil, false
+    local loop = {}
+    function loop:add_timer(t, fn) fired = fn return "timer" end
+    function loop:cancel_timer() cancelled = true end
+    local remote = { kind = "rrset", name = "vite.y", ts = os.time(), ttl = 300,
+      records = { { type = 28, ttl = 300, rdata = "20010db8000000000000000000000004" } } }
+    local dht = { get = function(self, key, cb) cb(remote) end }
+    local r2 = resolver.new({ store = s, dht = dht, loop = loop, zone = "y", ttl = 300 })
+    local response, rcode
+    r2:handle_async(query("vite.y", 28), function(rep, rc) response, rcode = rep, rc end)
+    assert.are.equal("20010db8000000000000000000000004", require("lib.crypto").hex_encode(response:sub(-16)))
+    assert.are.equal(0, string.byte(response, 4) % 16)
+    assert.is_true(cancelled)
+    -- Le délai déclenché plus tard est sans effet : `settled` arrête le repli.
+    fired()
+  end)
 end)

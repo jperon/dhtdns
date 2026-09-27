@@ -352,7 +352,9 @@ expirées) ; `store\put(key, value)` ; `store\delete(key)` ;
    (entrée `rrset` ou `set`).
 5. Sélectionner les enregistrements du type demandé ; renvoyer `NODATA` si
    le nom existe mais pas le type, `NXDOMAIN` sinon.
-6. Pour les `set`, agréger toutes les entrées non expirées.
+6. Pour les `set`, agréger toutes les entrées non expirées, sans doublon :
+   un couple (type, rdata) présent dans plusieurs entrées n'est renvoyé qu'une
+   fois, avec le TTL restant le plus grand (RFC 2181 §5).
 
 `handle_async(data, cb)` suit le même chemin, mais **interroge le DHT en
 premier** dès qu'un `dht` est fourni : le store persistant n'est qu'un repli.
@@ -360,6 +362,26 @@ premier** dès qu'un `dht` est fourni : le store persistant n'est qu'un repli.
 déclenche un lookup réseau au-delà. Sans cet ordre, `age` et les listes PTR
 resteraient figés jusqu'à l'expiration de l'entrée en cache. Sans `dht`
 (tests, `handle` synchrone), le store seul est utilisé.
+
+### Délai global de résolution
+
+Le lookup DHT est borné par un timer de 10 s, avec des requêtes de 2 s et
+deux essais : il peut durer ~8-10 s quand un pair est injoignable, bien
+au-delà du délai des clients (glibc 5 s, kdig 3 s). Le resolver arme donc un
+délai global, `opts.timeout` secondes (2 par défaut), **uniquement si un
+`loop` lui est fourni** (`dhtdns.moon` passe le sien ; les tests et
+`handle` synchrone n'en ont pas et gardent le comportement sans délai).
+
+Premier arrivé gagne :
+
+- le DHT répond avant le délai → réponse normale, le timer est annulé
+  (`loop\cancel_timer`) ;
+- le délai atteint avant la réponse DHT → repli sur `store.get` si la valeur
+  est encore vivante (réponse `NOERROR`), sinon **`SERVFAIL`** (RCODE 2) :
+  le client passe au serveur suivant sans attendre. `NXDOMAIN` (RCODE 3) n'est
+  renvoyé que lorsque le lookup a effectivement conclu à l'absence ;
+- le résultat DHT tardif est ignoré pour cette requête, mais la valeur reste
+  mise en cache : elle servira aux requêtes suivantes.
 
 ### TTL restant
 

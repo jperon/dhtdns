@@ -311,7 +311,7 @@ main = ->
     verbose: verbose
   }
   publish node, store_obj, cfg, id
-  r = resolver.new dht: node, store: store_obj, zone: cfg.dns.zone, ttl: cfg.dns.ttl
+  r = resolver.new dht: node, store: store_obj, zone: cfg.dns.zone, ttl: cfg.dns.ttl, loop: loop
   dns_handle = nil
   dns_handle = loop\add_udp cfg.dns.listen, cfg.dns.port, (data, src) ->
     r\handle_async data, (response) ->
