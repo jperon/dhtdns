@@ -29,12 +29,23 @@ new = (opts) ->
           rdata = age_rdata(rdata, now, value.ts or now) if is_self and wanted == 16
           table.insert found, { name: value.name, type: wanted, class: 1, ttl: math.floor(math.min(record.ttl or ttl, remaining)), rdata: rdata }
     elseif value.kind == "set"
+      -- Un RRset ne contient pas de doublons (RFC 2181 §5) : chaque pair
+      -- d'origine peut porter le même enregistrement, on n'en garde que le
+      -- TTL le plus grand.
+      seen = {}
       for _, entry in pairs value.entries or {}
         if entry.ts + entry.ttl >= now
           remaining = math.max 0, math.min ttl, entry.ts + entry.ttl - now
           for record in *entry.records or {}
             if record.type == wanted
-              table.insert found, { name: value.name, type: wanted, class: 1, ttl: math.floor(math.min(record.ttl or ttl, remaining)), rdata: crypto.hex_decode record.rdata }
+              rdata = crypto.hex_decode record.rdata
+              previous = seen[rdata]
+              ttl_remaining = math.floor math.min(record.ttl or ttl, remaining)
+              if previous
+                previous.ttl = math.max previous.ttl, ttl_remaining
+              else
+                found[#found + 1] = { name: value.name, type: wanted, class: 1, ttl: ttl_remaining, rdata: rdata }
+                seen[rdata] = found[#found]
     found
   resolve = (value, query, now) ->
     return dns.build_response(query, {}, 3), 3 unless value

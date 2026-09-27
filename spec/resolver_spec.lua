@@ -156,4 +156,21 @@ describe("resolver", function()
     r2:handle_async(query("peron.y", 28), function(rep) response = rep end)
     assert.are.equal("20010db8000000000000000000000001", require("lib.crypto").hex_encode(response:sub(-16)))
   end)
+  it("déduplique les enregistrements identiques d'un set (RFC 2181 §5)", function()
+    s.put(records.key("_services._dns-sd._udp.y"), { kind = "set", name = "_services._dns-sd._udp.y", entries = {
+      un = { ts = os.time(), ttl = 300, records = { { type = 12, ttl = 300, rdata = "0364646f746e732e" } } },
+      deux = { ts = os.time(), ttl = 300, records = { { type = 12, ttl = 300, rdata = "0364646f746e732e" } } }
+    } })
+    local response = r:handle(query("_services._dns-sd._udp.y", 12))
+    assert.are.equal(0, string.byte(response, 4) % 16)
+    assert.are.equal(1, string.byte(response, 7) * 256 + string.byte(response, 8))
+  end)
+  it("conserve les enregistrements distincts d'un set", function()
+    s.put(records.key("_divers._udp.y"), { kind = "set", name = "_divers._udp.y", entries = {
+      un = { ts = os.time(), ttl = 300, records = { { type = 12, ttl = 300, rdata = "0364646f746e732e" } } },
+      deux = { ts = os.time(), ttl = 300, records = { { type = 12, ttl = 300, rdata = "037479702e" } } }
+    } })
+    local response = r:handle(query("_divers._udp.y", 12))
+    assert.are.equal(2, string.byte(response, 7) * 256 + string.byte(response, 8))
+  end)
 end)
