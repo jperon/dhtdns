@@ -25,8 +25,6 @@ encode_aaaa = (address) ->
   out = ffi.new "unsigned char[16]"
   assert ffi.C.inet_pton(10, address, out) == 1, "adresse IPv6 invalide"
   ffi.string out, 16
--- IPv4 : pur Lua, aucune primitive native (l'imprimante peut être hors
--- Yggdrasil, mais l'encodage n'a rien à voir avec le réseau).
 -- IPv4 : pur Lua, aucune primitive native (une imprimante peut être hors
 -- Yggdrasil, l'encodage n'a rien à voir avec le réseau).
 encode_a = (address) ->
