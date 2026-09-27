@@ -122,7 +122,7 @@ print_type = (value, rtype, zone) ->
         if rtype == 12
           print record.target .. "." .. zone
         else if rtype == 33
-          print(record.target .. "." .. zone) .. ":" .. tostring record.port
+          print record.target .. "." .. zone .. ":" .. tostring record.port
         else
           raw = crypto.hex_decode record.rdata
           if rtype == 28
