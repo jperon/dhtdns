@@ -1,6 +1,7 @@
 require "moonscript"
 package.moonpath = "lib/?.moon;" .. package.moonpath
 local dns = require "lib.dns"
+local crypto = require "lib.crypto"
 local records = require "lib.records"
 local store = require "lib.store"
 local resolver = require "lib.resolver"
@@ -15,43 +16,85 @@ local function edns_query_v1(name, rtype)
   return string.char(0x12, 0x34) .. u16(0x0100) .. u16(1) .. u16(0) .. u16(0) .. u16(1) ..
     dns.encode_name(name) .. u16(rtype) .. u16(1) .. "\0" .. u16(41) .. u16(1232) .. u32(1 * 65536) .. u16(0)
 end
-local function response_rdata(response)
-  local _, offset = dns.decode_name(response, 13)
-  offset = offset + 4
-  return response:sub(offset + 10, offset + 9 + 16), string.byte(response, offset - 4) * 256 + string.byte(response, offset - 3)
+local function count_answers(response)
+  return string.byte(response, 7) * 256 + string.byte(response, 8)
+end
+-- Nom du premier enregistrement de réponse (le nom de question mis à jour).
+local function answer_name(response)
+  local name = dns.decode_name(response, 13)
+  return name
 end
 
 describe("resolver", function()
   local s
   local r
+  -- Une seule et même valeur v2, publiée sous le nom relatif `peron`.
+  local function put_peron()
+    s.put(records.key "peron", { kind = "rrset", name = "peron", v = 2, ts = os.time(), ttl = 300,
+      records = { { type = 28, ttl = 300, rdata = "20010db8000000000000000000000001" } } })
+  end
   before_each(function()
     s = store.new(nil)
-    s.put(records.key("peron.y"), { kind = "rrset", name = "peron.y", ts = os.time(), ttl = 300,
-      records = { { type = 28, ttl = 300, rdata = "20010db8000000000000000000000001" } } })
-    s.put(records.key("_http._tcp.y"), { kind = "set", name = "_http._tcp.y", entries = {
-      one = { ts = os.time(), ttl = 300, records = { { type = 12, ttl = 300, rdata = "0168" } } },
-      two = { ts = os.time(), ttl = 300, records = { { type = 12, ttl = 300, rdata = "0169" } } }
+    put_peron()
+    s.put(records.key "_http._tcp", { kind = "set", name = "_http._tcp", v = 2, entries = {
+      one = { ts = os.time(), ttl = 300, records = { { type = 12, ttl = 300, target = "peron._http._tcp" } } },
+      two = { ts = os.time(), ttl = 300, records = { { type = 12, ttl = 300, target = "autre._http._tcp" } } }
     } })
     r = resolver.new({ store = s, zone = "y", ttl = 300 })
   end)
-  it("résout un AAAA", function()
+  it("résout un AAAA stocké sous le nom relatif", function()
     local response, rcode = r:handle(query("peron.y", 28))
     assert.are.equal(0, rcode)
-    local rdata = response:sub(-16)
-    assert.are.equal("20010db8000000000000000000000001", require("lib.crypto").hex_encode(response:sub(-16)))
+    assert.are.equal("20010db8000000000000000000000001", crypto.hex_encode(response:sub(-16)))
+    assert.are.equal("peron.y", answer_name(response))
+  end)
+  it("sert la même valeur dans une autre zone locale", function()
+    local rx = resolver.new({ store = s, zone = "x", ttl = 300 })
+    local response, rcode = rx:handle(query("peron.x", 28))
+    assert.are.equal(0, rcode)
+    assert.are.equal("20010db8000000000000000000000001", crypto.hex_encode(response:sub(-16)))
+    assert.are.equal("peron.x", answer_name(response))
+    -- et toujours dans la zone d'origine
+    assert.are.equal("peron.y", answer_name(r:handle(query("peron.y", 28))))
+  end)
+  it("résout un PTR vers la cible réécrite dans la zone locale", function()
+    local response = r:handle(query("_http._tcp.y", 12))
+    assert.are.equal(2, count_answers(response))
+    assert.is_truthy(string.find(response, dns.encode_name "peron._http._tcp.y", 1, true))
+    assert.is_truthy(string.find(response, dns.encode_name "autre._http._tcp.y", 1, true))
+    local rx = resolver.new({ store = s, zone = "x", ttl = 300 })
+    local response_x = rx:handle(query("_http._tcp.x", 12))
+    assert.is_truthy(string.find(response_x, dns.encode_name "peron._http._tcp.x", 1, true))
+    assert.is_falsy(string.find(response_x, dns.encode_name "peron._http._tcp.y", 1, true))
+  end)
+  it("résout un SRV vers la cible réécrite dans la zone locale", function()
+    s.put(records.key "peron._dhtdns._udp", { kind = "rrset", name = "peron._dhtdns._udp", v = 2,
+      ts = os.time(), ttl = 300,
+      records = { { type = 33, ttl = 300, priority = 0, weight = 0, port = 5354, target = "peron" } } })
+    local rx = resolver.new({ store = s, zone = "x", ttl = 300 })
+    local response = rx:handle(query("peron._dhtdns._udp.x", 33))
+    assert.are.equal(1, count_answers(response))
+    local expected = u16(0) .. u16(0) .. u16(5354) .. dns.encode_name "peron.x"
+    assert.is_truthy(string.find(response, expected, 1, true))
+  end)
+  it("retourne NXDOMAIN pour l'apex de la zone", function()
+    local response, rcode
+    r:handle_async(query("y", 28), function(rep, rc) response, rcode = rep, rc end)
+    assert.are.equal(3, rcode)
+    assert.are.equal(3, string.byte(response, 4) % 16)
   end)
   it("retourne NXDOMAIN pour un nom inconnu", function()
     local response, rcode = r:handle(query("inconnu.y", 28))
     assert.is_not_nil(response)
     assert.are.equal(3, rcode)
     assert.are.equal(3, string.byte(response, 4) % 16)
-    assert.are.equal(0, string.byte(response, 7) * 256 + string.byte(response, 8))
+    assert.are.equal(0, count_answers(response))
   end)
   it("refuse une question hors zone", function()
     local response, rcode = r:handle(query("example.com", 28))
     assert.are.equal(5, rcode)
     assert.are.equal(5, string.byte(response, 4) % 16)
-    assert.are.equal(0, string.byte(response, 7) * 256 + string.byte(response, 8))
+    assert.are.equal(0, count_answers(response))
   end)
   it("handle_async répond NXDOMAIN sans DHT", function()
     local r3 = resolver.new({ store = s, zone = "y" })
@@ -71,12 +114,11 @@ describe("resolver", function()
   it("retourne NODATA pour un type absent", function()
     local response, rcode = r:handle(query("peron.y", 16))
     assert.are.equal(0, rcode)
-    assert.are.equal(0, string.byte(response, 7) * 256 + string.byte(response, 8))
+    assert.are.equal(0, count_answers(response))
   end)
   it("agrège les entrées d'un set", function()
     local response = r:handle(query("_http._tcp.y", 12))
-    assert.are.equal(2, string.byte(response, 7) * 256 + string.byte(response, 8))
-    assert.are.equal(2, string.byte(response, 7) * 256 + string.byte(response, 8))
+    assert.are.equal(2, count_answers(response))
   end)
   it("répond BADVERS à une version EDNS inconnue", function()
     local response, rcode = r:handle(edns_query_v1("peron.y", 28))
@@ -93,9 +135,9 @@ describe("resolver", function()
     assert.are.equal(16, rcode)
     assert.are.equal(0, string.byte(response, 4) % 16)
   end)
-  it("met en cache la réponse DHT sous la bonne clé", function()
+  it("met en cache la réponse DHT sous la clé du nom relatif", function()
     local s2 = store.new(nil)
-    local remote = { kind = "rrset", name = "remote.y", ts = os.time(), ttl = 300,
+    local remote = { kind = "rrset", name = "remote", v = 2, ts = os.time(), ttl = 300,
       records = { { type = 28, ttl = 300, rdata = "20010db8000000000000000000000002" } } }
     local dht = { get = function(self, key, cb) cb(remote) end }
     local r2 = resolver.new({ store = s2, dht = dht, zone = "y", ttl = 300 })
@@ -104,31 +146,34 @@ describe("resolver", function()
     -- rcode dans les flags (octets 3-4) : handle_async ne le renvoie pas séparément
     local flags = string.byte(response, 3) * 256 + string.byte(response, 4)
     assert.are.equal(0, flags - 0x8480)
-    assert.are.same(remote, s2.get(records.key("remote.y")))
+    assert.are.same(remote, s2.get(records.key "remote"))
     for key in pairs(s2.all()) do
       assert.is_falsy(key:match("^table:"))
     end
   end)
   it("ajoute age= au TXT d'un nœud _dhtdns._udp", function()
     local txt = records.encode_txt { v = "1", id = string.rep("a", 40) }
-    s.put(records.key("peron._dhtdns._udp.y"), { kind = "rrset", name = "peron._dhtdns._udp.y",
+    s.put(records.key "peron._dhtdns._udp", { kind = "rrset", name = "peron._dhtdns._udp", v = 2,
       ts = os.time() - 42, ttl = 300,
-      records = { { type = 16, ttl = 300, rdata = require("lib.crypto").hex_encode(txt) } } })
+      records = { { type = 16, ttl = 300, rdata = crypto.hex_encode(txt) } } })
     local response = r:handle(query("peron._dhtdns._udp.y", 16))
     local tail = response:sub(-(#txt + 6))
     local n = tonumber(tail:match "age=(%d+)")
     assert.is_not_nil(n)
     assert.is_true(n >= 41 and n <= 43, "age=" .. tostring(n))
+    -- age= est présent quelle que soit la zone locale
+    local rx = resolver.new({ store = s, zone = "x", ttl = 300 })
+    assert.is_truthy(rx:handle(query("peron._dhtdns._udp.x", 16)):match "age=%d+")
   end)
   it("n'ajoute pas age= à un TXT hors _dhtdns._udp", function()
-    s.put(records.key("peron._http._tcp.y"), { kind = "rrset", name = "peron._http._tcp.y",
+    s.put(records.key "peron._http._tcp", { kind = "rrset", name = "peron._http._tcp", v = 2,
       ts = os.time() - 42, ttl = 300,
-      records = { { type = 16, ttl = 300, rdata = require("lib.crypto").hex_encode(records.encode_txt { path = "/" }) } } })
+      records = { { type = 16, ttl = 300, rdata = crypto.hex_encode(records.encode_txt { path = "/" }) } } })
     local response = r:handle(query("peron._http._tcp.y", 16))
     assert.is_nil(response:match "age=%d+")
   end)
   it("sert le TTL restant et non le TTL nominal", function()
-    s.put(records.key("vieux.y"), { kind = "rrset", name = "vieux.y", ts = os.time() - 100, ttl = 300,
+    s.put(records.key "vieux", { kind = "rrset", name = "vieux", v = 2, ts = os.time() - 100, ttl = 300,
       records = { { type = 28, ttl = 300, rdata = "20010db8000000000000000000000003" } } })
     local response = r:handle(query("vieux.y", 28))
     local _, a = dns.decode_name(response, 26)
@@ -137,41 +182,39 @@ describe("resolver", function()
     assert.is_true(rttl <= 200 and rttl >= 199, "ttl=" .. tostring(rttl))
   end)
   it("handle_async interroge le DHT avant le cache", function()
-    s.put(records.key("peron.y"), { kind = "rrset", name = "peron.y", ts = os.time(), ttl = 300,
-      records = { { type = 28, ttl = 300, rdata = "20010db8000000000000000000000001" } } })
-    local fresh = { kind = "rrset", name = "peron.y", ts = os.time(), ttl = 300,
+    put_peron()
+    local fresh = { kind = "rrset", name = "peron", v = 2, ts = os.time(), ttl = 300,
       records = { { type = 28, ttl = 300, rdata = "20010db8000000000000000000000009" } } }
     local dht = { get = function(self, key, cb) cb(fresh) end }
     local r2 = resolver.new({ store = s, dht = dht, zone = "y", ttl = 300 })
     local response
     r2:handle_async(query("peron.y", 28), function(rep) response = rep end)
-    assert.are.equal("20010db8000000000000000000000009", require("lib.crypto").hex_encode(response:sub(-16)))
+    assert.are.equal("20010db8000000000000000000000009", crypto.hex_encode(response:sub(-16)))
   end)
   it("handle_async retombe sur le cache si le DHT ne répond pas", function()
-    s.put(records.key("peron.y"), { kind = "rrset", name = "peron.y", ts = os.time(), ttl = 300,
-      records = { { type = 28, ttl = 300, rdata = "20010db8000000000000000000000001" } } })
+    put_peron()
     local dht = { get = function(self, key, cb) cb(nil) end }
     local r2 = resolver.new({ store = s, dht = dht, zone = "y", ttl = 300 })
     local response
     r2:handle_async(query("peron.y", 28), function(rep) response = rep end)
-    assert.are.equal("20010db8000000000000000000000001", require("lib.crypto").hex_encode(response:sub(-16)))
+    assert.are.equal("20010db8000000000000000000000001", crypto.hex_encode(response:sub(-16)))
   end)
   it("déduplique les enregistrements identiques d'un set (RFC 2181 §5)", function()
-    s.put(records.key("_services._dns-sd._udp.y"), { kind = "set", name = "_services._dns-sd._udp.y", entries = {
-      un = { ts = os.time(), ttl = 300, records = { { type = 12, ttl = 300, rdata = "0364646f746e732e" } } },
-      deux = { ts = os.time(), ttl = 300, records = { { type = 12, ttl = 300, rdata = "0364646f746e732e" } } }
+    s.put(records.key "_services._dns-sd._udp", { kind = "set", name = "_services._dns-sd._udp", v = 2, entries = {
+      un = { ts = os.time(), ttl = 300, records = { { type = 12, ttl = 300, target = "dnsdots" } } },
+      deux = { ts = os.time(), ttl = 300, records = { { type = 12, ttl = 300, target = "dnsdots" } } }
     } })
     local response = r:handle(query("_services._dns-sd._udp.y", 12))
     assert.are.equal(0, string.byte(response, 4) % 16)
-    assert.are.equal(1, string.byte(response, 7) * 256 + string.byte(response, 8))
+    assert.are.equal(1, count_answers(response))
   end)
   it("conserve les enregistrements distincts d'un set", function()
-    s.put(records.key("_divers._udp.y"), { kind = "set", name = "_divers._udp.y", entries = {
-      un = { ts = os.time(), ttl = 300, records = { { type = 12, ttl = 300, rdata = "0364646f746e732e" } } },
-      deux = { ts = os.time(), ttl = 300, records = { { type = 12, ttl = 300, rdata = "037479702e" } } }
+    s.put(records.key "_divers._udp", { kind = "set", name = "_divers._udp", v = 2, entries = {
+      un = { ts = os.time(), ttl = 300, records = { { type = 12, ttl = 300, target = "dnsdots" } } },
+      deux = { ts = os.time(), ttl = 300, records = { { type = 12, ttl = 300, target = "typ" } } }
     } })
     local response = r:handle(query("_divers._udp.y", 12))
-    assert.are.equal(2, string.byte(response, 7) * 256 + string.byte(response, 8))
+    assert.are.equal(2, count_answers(response))
   end)
   it("handle_async répond SERVFAIL au délai global sans valeur en cache", function()
     local fired, cancelled = nil, false
@@ -188,8 +231,7 @@ describe("resolver", function()
     assert.are.equal(2, string.byte(response, 4) % 16)
   end)
   it("handle_async replie sur le store au délai global", function()
-    s.put(records.key("peron.y"), { kind = "rrset", name = "peron.y", ts = os.time(), ttl = 300,
-      records = { { type = 28, ttl = 300, rdata = "20010db8000000000000000000000001" } } })
+    put_peron()
     local fired, cancelled = nil, false
     local loop = {}
     function loop:add_timer(t, fn) fired = fn return "timer" end
@@ -199,7 +241,7 @@ describe("resolver", function()
     local response, rcode
     r2:handle_async(query("peron.y", 28), function(rep, rc) response, rcode = rep, rc end)
     fired()
-    assert.are.equal("20010db8000000000000000000000001", require("lib.crypto").hex_encode(response:sub(-16)))
+    assert.are.equal("20010db8000000000000000000000001", crypto.hex_encode(response:sub(-16)))
     assert.are.equal(0, string.byte(response, 4) % 16)
   end)
   it("handle_async annule le délai quand le DHT répond d'abord", function()
@@ -207,13 +249,13 @@ describe("resolver", function()
     local loop = {}
     function loop:add_timer(t, fn) fired = fn return "timer" end
     function loop:cancel_timer() cancelled = true end
-    local remote = { kind = "rrset", name = "vite.y", ts = os.time(), ttl = 300,
+    local remote = { kind = "rrset", name = "vite", v = 2, ts = os.time(), ttl = 300,
       records = { { type = 28, ttl = 300, rdata = "20010db8000000000000000000000004" } } }
     local dht = { get = function(self, key, cb) cb(remote) end }
     local r2 = resolver.new({ store = s, dht = dht, loop = loop, zone = "y", ttl = 300 })
     local response, rcode
     r2:handle_async(query("vite.y", 28), function(rep, rc) response, rcode = rep, rc end)
-    assert.are.equal("20010db8000000000000000000000004", require("lib.crypto").hex_encode(response:sub(-16)))
+    assert.are.equal("20010db8000000000000000000000004", crypto.hex_encode(response:sub(-16)))
     assert.are.equal(0, string.byte(response, 4) % 16)
     assert.is_true(cancelled)
     -- Le délai déclenché plus tard est sans effet : `settled` arrête le repli.

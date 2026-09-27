@@ -2,32 +2,52 @@ crypto = require "lib.crypto"
 dns = require "lib.dns"
 records = require "lib.records"
 
+u16 = (n) -> string.char math.floor(n / 256) % 256, n % 256
+
 new = (opts) ->
   zone = opts.zone or "y"
   ttl = opts.ttl or 300
   zone_pattern = "%." .. zone .. "$"
-  defaults = opts.defaults or {}
   r = {}
   r.zone = zone
   cache = (key, value) -> opts.store.put(key, value) if opts.store and value
-  -- Suffixe des instances de service annonçant un nœud dhtdns : le resolver y
-  -- ajoute un mot-clé TXT `age` (secondes depuis la dernière publication).
-  self_suffix = "._dhtdns._udp." .. zone
+  -- Format v2 : la zone est un choix local. Le nom demandé est ramené à sa
+  -- partie relative (SPEC.md §15) ; c'est cette forme qui sert de clé DHT et
+  -- qui est stockée dans les valeurs. Le nom de réponse est au contraire
+  -- réécrit dans la zone locale, puisque c'est elle que sert le résolveur.
+  relative_name = (name) ->
+    return nil if name == zone
+    suffix = "." .. zone
+    return nil unless #name > #suffix and name\sub(-#suffix) == suffix
+    name\sub 1, #name - #suffix
+  -- Suffixe relatif des instances de service annonçant un nœud dhtdns : le
+  -- resolver y ajoute un mot-clé TXT `age` (secondes depuis la dernière
+  -- publication).
+  self_suffix = "._dhtdns._udp"
   age_rdata = (rdata, now, ts) ->
     item = "age=" .. tostring math.max 0, math.floor(now - ts)
     rdata .. string.char(#item) .. item
-  extract = (value, wanted, now) ->
+  -- PTR et SRV sont stockés en v2 sous forme structurée (cible relative) :
+  -- l'encodage wire se fait ici, dans la zone locale du résolveur.
+  rdata_of = (record, wanted) ->
+    if wanted == 12 and record.target
+      return dns.encode_name record.target .. "." .. zone
+    if wanted == 33 and record.target
+      return u16(record.priority or 0) .. u16(record.weight or 0) .. u16(record.port) .. dns.encode_name(record.target .. "." .. zone)
+    return crypto.hex_decode record.rdata
+  extract = (relative, value, wanted, now) ->
     return {} unless value
     found = {}
+    answer_name = relative .. "." .. zone
     if value.kind == "rrset"
       -- ttl restant : max(0, min(ttl, expire - now))
       remaining = math.max 0, math.min ttl, (value.ts or now) + (value.ttl or ttl) - now
       is_self = #value.name > #self_suffix and value.name\sub(-#self_suffix) == self_suffix
       for record in *value.records or {}
         if record.type == wanted and (not record.ttl or value.ts + record.ttl >= now)
-          rdata = crypto.hex_decode record.rdata
+          rdata = rdata_of record, wanted
           rdata = age_rdata(rdata, now, value.ts or now) if is_self and wanted == 16
-          table.insert found, { name: value.name, type: wanted, class: 1, ttl: math.floor(math.min(record.ttl or ttl, remaining)), rdata: rdata }
+          table.insert found, { name: answer_name, type: wanted, class: 1, ttl: math.floor(math.min(record.ttl or ttl, remaining)), rdata: rdata }
     elseif value.kind == "set"
       -- Un RRset ne contient pas de doublons (RFC 2181 §5) : chaque pair
       -- d'origine peut porter le même enregistrement, on n'en garde que le
@@ -38,18 +58,18 @@ new = (opts) ->
           remaining = math.max 0, math.min ttl, entry.ts + entry.ttl - now
           for record in *entry.records or {}
             if record.type == wanted
-              rdata = crypto.hex_decode record.rdata
+              rdata = rdata_of record, wanted
               previous = seen[rdata]
               ttl_remaining = math.floor math.min(record.ttl or ttl, remaining)
               if previous
                 previous.ttl = math.max previous.ttl, ttl_remaining
               else
-                found[#found + 1] = { name: value.name, type: wanted, class: 1, ttl: ttl_remaining, rdata: rdata }
+                found[#found + 1] = { name: answer_name, type: wanted, class: 1, ttl: ttl_remaining, rdata: rdata }
                 seen[rdata] = found[#found]
     found
-  resolve = (value, query, now) ->
+  resolve = (relative, value, query, now) ->
     return dns.build_response(query, {}, 3), 3 unless value
-    found = extract value, query.questions[1].type, now
+    found = extract relative, value, query.questions[1].type, now
     return dns.build_response query, {}, 0 if #found == 0
     dns.build_response query, found, 0
   r.cache = cache
@@ -63,8 +83,10 @@ new = (opts) ->
       return cb(dns.build_response(query, {}, 16), 16)
     return cb(dns.build_response(query, {}, 5), 5) if question.class ~= 1
     return cb(dns.build_response(query, {}, 5), 5) unless question.name == @zone or question.name\match(zone_pattern)
-    name = question.name
-    key = records.key name
+    relative = relative_name question.name
+    -- L'apex de la zone n'a pas de forme relative : rien à publier.
+    return cb(dns.build_response(query, {}, 3), 3) unless relative
+    key = records.key relative
     if opts.dht
       -- Fraîcheur : le DHT d'abord. `dht\get` sert son stockage local quand la
       -- valeur est encore vivante, sinon il fait un lookup réseau ; le store
@@ -89,26 +111,26 @@ new = (opts) ->
           return if settled
           fallback = opts.store and opts.store.get key
           if fallback
-            response, rcode = resolve fallback, query, os.time!
+            response, rcode = resolve relative, fallback, query, os.time!
             deliver response, rcode
           else
             deliver dns.build_response(query, {}, 2), 2
       return opts.dht\get key, (remote) ->
         if remote
           cache key, remote
-          response, rcode = resolve remote, query, os.time!
+          response, rcode = resolve relative, remote, query, os.time!
           deliver response, rcode
           return
         if opts.store
           cached = opts.store.get key
           if cached
-            response, rcode = resolve cached, query, os.time!
+            response, rcode = resolve relative, cached, query, os.time!
             deliver response, rcode
             return
         deliver dns.build_response(query, {}, 3), 3
     value = opts.store.get(key) if opts.store
     if value
-      response, rcode = resolve value, query, os.time!
+      response, rcode = resolve relative, value, query, os.time!
       return cb response, rcode
     cb dns.build_response(query, {}, 3), 3
   r.handle = (data) =>
@@ -121,12 +143,14 @@ new = (opts) ->
       return dns.build_response(query, {}, 16), 16
     return dns.build_response(query, {}, 5), 5 if question.class ~= 1
     return dns.build_response(query, {}, 5), 5 unless question.name\match(zone_pattern)
+    relative = relative_name question.name
+    return dns.build_response(query, {}, 3), 3 unless relative
     value = nil
     if opts.store
-      value = opts.store.get(records.key(question.name))
+      value = opts.store.get(records.key(relative))
     if not value
       return dns.build_response(query, {}, 3), 3
-    found = extract value, question.type, os.time!
+    found = extract relative, value, question.type, os.time!
     if #found == 0
       return dns.build_response(query, {}, 0), 0
     return dns.build_response(query, found, 0), 0
