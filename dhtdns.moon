@@ -115,29 +115,58 @@ publish = (node, store_obj, cfg, id, state) ->
 
 -- En v2, PTR et SRV ne portent plus de rdata : le nom cible est stocké
 -- *relatif* et réécrit dans la zone locale au moment de l'affichage.
+-- Rend la ligne affichée, qui sert de clé de dédoublonnage : c'est
+-- l'équivalent du couple (type, rdata encodé) que le resolver dédoublonne
+-- (RFC 2181 §5).
+show_record = (record, rtype, zone) ->
+  return unless record.type == rtype
+  -- `line` est déclarée avant les branches : MoonScript la scopait dans
+  -- chacune d'elles, et le `print` final n'en voyait aucune.
+  line = nil
+  if rtype == 12
+    line = record.target .. "." .. zone
+  else if rtype == 33
+    line = record.target .. "." .. zone .. ":" .. tostring record.port
+  else
+    raw = crypto.hex_decode record.rdata
+    if rtype == 28
+      if dhtmod
+        line = dhtmod.inet_ntop 10, raw
+      else if native
+        line = native.inet_ntop 10, raw
+      else
+        ffi = require "ffi"
+        ffi.cdef [[int inet_ntop(int af, const char *src, char *dst, unsigned int size);]]
+        buffer = ffi.new "char[64]"
+        ffi.C.inet_ntop 10, raw, buffer, 64
+        line = ffi.string buffer
+    else
+      line = crypto.hex_encode raw
+  print line
+  line
+
+-- Les enregistrements d'un `set` vivent dans `entries`, une liste par pair
+-- d'origine : on ne retient que les entrées encore vivantes. Un `rrset` porte
+-- ses enregistrements directement.
+record_lists = (value) ->
+  lists = {}
+  if value.kind == "set"
+    now = os.time!
+    for _, entry in pairs value.entries or {}
+      if entry.ts + entry.ttl >= now
+        table.insert lists, entry.records or {}
+  else
+    table.insert lists, value.records or {}
+  lists
+
 print_type = (value, rtype, zone) ->
-  if value
-    for record in *value.records or {}
-      if record.type == rtype
-        if rtype == 12
-          print record.target .. "." .. zone
-        else if rtype == 33
-          print record.target .. "." .. zone .. ":" .. tostring record.port
-        else
-          raw = crypto.hex_decode record.rdata
-          if rtype == 28
-            if dhtmod
-              print dhtmod.inet_ntop(10, raw)
-            else if native
-              print native.inet_ntop(10, raw)
-            else
-              ffi = require "ffi"
-              ffi.cdef [[int inet_ntop(int af, const char *src, char *dst, unsigned int size);]]
-              buffer = ffi.new "char[64]"
-              ffi.C.inet_ntop 10, raw, buffer, 64
-              print ffi.string buffer
-          else
-            print crypto.hex_encode raw
+  return unless value
+  seen = {}
+  for list in *record_lists value
+    for record in *list
+      line = show_record record, rtype, zone
+      if line and not seen[line]
+        seen[line] = true
   return
 
 resolve = ->
