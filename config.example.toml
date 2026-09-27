@@ -23,8 +23,25 @@ ttl = 300
 [host]
 name = "peron"                  # label simple sans point ; FQDN = "<name>.<zone>"
 
+# Noms publiés pour des machines SANS dhtdns (imprimante, NAS…). Le nom est
+# un label simple sans point, différent de host.name ; au moins une adresse
+# est requise. Le nom appartient au premier membre vivant qui le publie, et
+# disparaît au plus tard `ttl` secondes après l'arrêt de ce membre : le
+# publier depuis un membre toujours allumé.
+# [[hosts]]
+# name = "imprimante"
+# address = "200:1234::1"        # IPv6 -> AAAA
+# address4 = "192.168.1.20"      # IPv4 -> A
+
 [[services]]
 name = "_http._tcp"
 port = 8080
 target = "peron"                # défaut : host.name
 txt = { path = "/" }
+
+# Service DNS-SD pointant vers un nom de `[[hosts]]`
+# [[services]]
+# name = "_ipp._tcp"
+# port = 631
+# instance = "imprimante"
+# target = "imprimante"

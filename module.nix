@@ -3,22 +3,32 @@
 let
   cfg = config.services.dhtdns;
   pskPath = "/var/lib/dhtdns/psk";
-  configFile = (pkgs.formats.toml { }).generate "dhtdns-config.toml" {
-    node = {
-      name = cfg.nodeName;
-      if_name = cfg.ifName;
-      listen = cfg.listen;
-      port = cfg.port;
-      state_dir = "/var/lib/dhtdns";
-      id_file = "/var/lib/dhtdns/node.id";
+  # La clé `hosts` est absente si la liste est vide : `pkgs.formats.toml`
+  # émettrait sinon `hosts = [ ]`, ce qui changerait la config générée par les
+  # configurations existantes.
+  configAttrs =
+    {
+        node = {
+        name = cfg.nodeName;
+        if_name = cfg.ifName;
+        listen = cfg.listen;
+        port = cfg.port;
+        state_dir = "/var/lib/dhtdns";
+        id_file = "/var/lib/dhtdns/node.id";
+      };
+      group = { peers = cfg.peers; psk_file = cfg.pskFile; };
+      dns = { listen = cfg.dnsListen; port = cfg.dnsPort; zone = cfg.zone; ttl = cfg.ttl; };
+      host = { name = cfg.hostName; };
+      services = lib.filter (s: s.name != "") (lib.map (s: lib.optionalAttrs (s.target != "") { target = s.target; }
+        // lib.optionalAttrs (s.instance != "") { instance = s.instance; }
+        // { name = s.name; port = s.port; txt = s.txt; }) cfg.services);
+    }
+    // lib.optionalAttrs (cfg.hosts != [ ]) {
+      hosts = lib.map (h: { name = h.name; }
+        // lib.optionalAttrs (h.address != "") { address = h.address; }
+        // lib.optionalAttrs (h.address4 != "") { address4 = h.address4; }) cfg.hosts;
     };
-    group = { peers = cfg.peers; psk_file = cfg.pskFile; };
-    dns = { listen = cfg.dnsListen; port = cfg.dnsPort; zone = cfg.zone; ttl = cfg.ttl; };
-    host = { name = cfg.hostName; };
-    services = lib.filter (s: s.name != "") (lib.map (s: lib.optionalAttrs (s.target != "") { target = s.target; }
-      // lib.optionalAttrs (s.instance != "") { instance = s.instance; }
-      // { name = s.name; port = s.port; txt = s.txt; }) cfg.services);
-  };
+  configFile = (pkgs.formats.toml { }).generate "dhtdns-config.toml" configAttrs;
 in {
   options.services.dhtdns = {
     enable = lib.mkEnableOption "dhtdns";
@@ -81,6 +91,23 @@ in {
         instance = lib.mkOption { type = lib.types.str; default = ""; };
       }; });
       default = [ ];
+    };
+    hosts = lib.mkOption {
+      type = lib.types.listOf (lib.types.submodule { options = {
+        name = lib.mkOption { type = lib.types.str; };
+        address = lib.mkOption { type = lib.types.str; default = ""; };
+        address4 = lib.mkOption { type = lib.types.str; default = ""; };
+      }; });
+      default = [ ];
+      example = lib.literalExpression ''[ { name = "imprimante"; address = "200:1234::1"; address4 = "192.168.1.20"; } ]'';
+      description = ''
+        Noms publiés pour des machines SANS dhtdns (imprimante, NAS…), dans
+        la zone locale. `name` est un label simple sans point, distinct de
+        `hostName` ; au moins une de `address` (IPv6, AAAA) ou `address4`
+        (IPv4, A) est requise. Le nom appartient au premier membre vivant qui
+        le publie (SPEC.md §8) et disparaît au plus tard `ttl` secondes après
+        l'arrêt de ce membre : publishez-le depuis un membre toujours allumé.
+      '';
     };
     openFirewall = lib.mkEnableOption "open dhtdns UDP ports" // { default = false; };
   };
@@ -191,6 +218,18 @@ in {
       {
         assertion = !(lib.hasInfix "." cfg.hostName);
         message = "services.dhtdns.hostName doit être un label simple sans point, obtenu \"${cfg.hostName}\".";
+      }
+      {
+        assertion = lib.all (h: !(lib.hasInfix "." h.name)) cfg.hosts;
+        message = "chaque services.dhtdns.hosts.name doit être un label simple sans point.";
+      }
+      {
+        assertion = lib.all (h: !(h.name == cfg.hostName)) cfg.hosts;
+        message = "services.dhtdns.hosts.name ne peut pas être égal à services.dhtdns.hostName.";
+      }
+      {
+        assertion = lib.all (h: h.address != "" || h.address4 != "") cfg.hosts;
+        message = "chaque entrée services.dhtdns.hosts requiert address (IPv6) ou address4 (IPv4).";
       }
     ];
   };

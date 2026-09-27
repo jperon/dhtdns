@@ -217,6 +217,12 @@ name = "_http._tcp"              # libellé DNS-SD
 port = 8080
 target = "ma-machine"            # défaut : host.name
 txt = { path = "/" }             # enregistrements TXT du service
+
+# Noms publiés pour des machines SANS dhtdns (imprimante, NAS…)
+[[hosts]]
+name = "imprimante"              # label simple sans point, ≠ host.name
+address = "200:1234::1"          # IPv6 -> AAAA
+address4 = "192.168.1.20"        # IPv4 -> A ; au moins une adresse requise
 ```
 
 Quelques précisions :
@@ -231,6 +237,46 @@ Quelques précisions :
   `_http._tcp.y`.
 - `node.id` contient l'identifiant du nœud (40 caractères hexadécimaux). Le
   fichier est créé s'il est absent.
+
+### Publier une machine sans dhtdns
+
+Une section `[[hosts]]` associe un nom de la zone à l'adresse d'une machine
+qui n'exécute pas dhtdns — une imprimante, un NAS. Le membre qui la déclare
+publie l'enregistrement à sa place ; un `[[services]]` peut viser ce nom :
+
+```toml
+[[hosts]]
+name = "imprimante"
+address = "200:1234::1"          # IPv6 -> AAAA
+address4 = "192.168.1.20"        # IPv4 -> A
+
+[[services]]
+name = "_ipp._tcp"
+port = 631
+instance = "imprimante"
+target = "imprimante"
+```
+
+`name` est un label simple sans point, différent de `host.name`, et au moins
+une des deux adresses est requise. `address4` s'écrit en IPv4 pointée
+(`192.168.1.20`).
+
+Deux règles à connaître :
+
+- **Un nom, un propriétaire.** Un nom est un enregistrement à propriétaire
+  unique : le premier membre vivant qui le publie le garde. Un autre membre
+  qui publie le même nom ne le prend pas.
+- **Le nom suit le membre qui le publie.** Il disparaît au plus tard `ttl`
+  secondes après l'arrêt de ce membre. Publiez donc un nom d'imprimante
+  depuis un membre toujours allumé, pas depuis un portable qu'on éteint.
+
+Sous NixOS, l'option `services.dhtdns.hosts` prend la même forme :
+
+```nix
+services.dhtdns.hosts = [
+  { name = "imprimante"; address = "200:1234::1"; address4 = "192.168.1.20"; }
+];
+```
 
 ### Clé de groupe (PSK)
 

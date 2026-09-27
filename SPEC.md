@@ -252,20 +252,29 @@ la résolution croisée entre zones différentes.
 ## 9. records.moon — publication DNS-SD
 
 `records.build(opts) -> { key -> value }`, où
-`opts = { host, address, origin, ttl, services, ts }` construit toutes les
-valeurs à publier. **Aucun champ `zone`** : les noms produits sont relatifs
+`opts = { host, address, origin, ttl, services, hosts, ts }` construit toutes
+les valeurs à publier. **Aucun champ `zone`** : les noms produits sont relatifs
 (§8).
 
 - `AAAA` à `<host>` (`rrset`) — adresse IPv6 Yggdrasil locale.
+- Pour chaque entrée de `opts.hosts` (nom d'une machine sans dhtdns,
+  §16) : un `rrset` à `<name>`, sous la clé `key(<name>)`, avec le même
+  `origin`, `ttl` et `ts` que le reste. Il porte l'`AAAA` de `address` (28)
+  et/ou l'`A` de `address4` (1), selon les champs présents ; un nom sans IPv6
+  n'a qu'un `A`, et réciproquement. Un service peut cibler ce nom
+  (`target`/`instance`).
 - Pour chaque service `_svc._tcp` (instance par défaut = `host`) :
   - PTR `_svc._tcp` → `<instance>._svc._tcp` (`set`) ;
   - SRV `<instance>._svc._tcp` → cible `<target>`:`port` (`rrset`) ;
   - TXT `<instance>._svc._tcp` → paires `clé=valeur` (`rrset`) ;
   - PTR `_services._dns-sd._udp` → `_svc._tcp` (`set`).
 
-Fonctions utilitaires : `encode_txt`, `encode_aaaa`, et la fusion
-`merge_set(old, new, now)`. L'encodage wire des noms n'est plus de son
-ressort : c'est le rôle du résolveur (§15).
+Fonctions utilitaires : `encode_txt`, `encode_aaaa`, `encode_a`, et la fusion
+`merge_set(old, new, now)`. `encode_a` est du **pur Lua** — découpe sur les
+points, `string.char` — sans primitive native, à l'inverse d'`encode_aaaa`
+qui passe par `inet_pton`. La machine décrite peut être hors Yggdrasil :
+l'encodage n'a rien à voir avec le réseau. L'encodage wire des noms n'est
+plus de son ressort : c'est le rôle du résolveur (§15).
 
 ### Service `_dhtdns._udp`
 
@@ -467,6 +476,11 @@ ttl = 300
 [host]
 name = "peron"                 # label simple, sans point ; FQDN = "<name>.<zone>"
 
+[[hosts]]
+name = "imprimante"            # label simple, sans point, ≠ host.name
+address = "200:1234::1"        # IPv6 -> AAAA ; au moins une adresse requise
+address4 = "192.168.1.20"      # IPv4 -> A
+
 [[services]]
 name = "_http._tcp"
 port = 8080
@@ -474,9 +488,9 @@ target = "peron"               # défaut : host.name
 txt = { path = "/" }
 ```
 
-`config.load(path) -> cfg` ; `cfg.zone`, `cfg.host_fqdn`, etc. Vérifier la
-présence d'une PSK, la validité des adresses de peers, l'unicité des noms de
-services.
+`config.load(path) -> cfg` ; `cfg.zone`, `cfg.host_fqdn`, `cfg.hosts`, etc.
+Vérifier la présence d'une PSK, la validité des adresses de peers,
+l'unicité des noms de services.
 
 `host.name` doit être un **label simple**, sans point : la clé DHT porte le
 nom relatif (§3), donc `"a.b"` serait ambigu — `a.b` dans la zone `x`, ou
@@ -488,6 +502,30 @@ par défaut le hostname système — qui est souvent un FQDN
 (`jprn.example.org`). Ce nom **par défaut** n'est pas une erreur de
 configuration : il est réduit à son premier label (`jprn`). Seul le nom
 *publié* est concerné : `node.name` conserve sa valeur complète.
+
+### `[[hosts]]` — des noms pour des machines sans dhtdns
+
+`[[hosts]]` associe un nom relatif de la zone à l'adresse d'une machine qui
+**n'exécute pas dhtdns** (imprimante, NAS, enceinte…). C'est utile quand la
+machine n'a pas d'adresse Yggdrasil, ou qu'on ne veut pas y installer le
+démon : le membre qui déclare l'entrée publie l'enregistrement pour elle.
+
+Règles de validation, appliquées au chargement :
+
+- `name` est requis : un label simple, sans point, comme `host.name` (la clé
+  DHT porte le nom relatif, §3) ;
+- `name` doit être différent de `host.name` ;
+- au moins une de `address` (IPv6) ou `address4` (IPv4) est requise ;
+- `address4` est une IPv4 pointée : 4 groupes séparés par 3 points, chacun un
+  entier 0-255. Formes refusées : `1.2.3`, `1.2.3.4.5`, `1..2.3`,
+  `1.2.3.4.`, `a.b.c.d`.
+
+**Propriété et durée de vie.** Un nom est un `rrset`, donc à propriétaire
+unique (§8) : le premier membre vivant qui le publie le garde, et un autre
+membre qui publie le même nom ne le prend pas. Le nom disparaît au plus tard
+`ttl` secondes après l'arrêt du membre qui le publie. Un nom publié par un
+membre qu'on éteint (portable, machine de bureau) n'est donc pas fiable : pour
+un nom d'imprimante, choisir un membre toujours allumé.
 
 ## 17. dhtdns.moon — daemon et CLI
 
