@@ -78,6 +78,8 @@ load = (path) ->
   assert type(name) == "string" and not string.match(name, "[%.]"), "config: host.name doit être un label simple sans point, obtenu \"" .. tostring(name) .. "\""
   assert type(name) == "string" and name ~= "", "config: host.name est requis"
   assert type(node.port) == "number" and node.port == math.floor(node.port) and node.port > 0 and node.port < 65536, "config: node.port invalide"
+  if node.socks5_udp ~= nil and node.socks5_udp ~= ""
+    assert valid_peer(node.socks5_udp), "config: socks5_udp invalide: " .. tostring(node.socks5_udp)
   assert type(dns.port) == "number" and dns.port == math.floor(dns.port) and dns.port > 0 and dns.port < 65536, "config: dns.port invalide"
   for service in *services
     assert type(service.name) == "string" and service.name ~= "", "config: service.name est requis"

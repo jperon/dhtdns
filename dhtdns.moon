@@ -181,6 +181,7 @@ resolve = ->
     id: id
     bind_ip: cfg.node.listen
     bind_port: 0
+    socks5_udp: cfg.node.socks5_udp
     verbose: verbose
   }
   done = false
@@ -356,6 +357,7 @@ main = ->
     id: id
     bind_ip: cfg.node.listen
     bind_port: cfg.node.port
+    socks5_udp: cfg.node.socks5_udp
     verbose: verbose
   }
   -- État de publication : `reached` = nœuds atteints par la dernière

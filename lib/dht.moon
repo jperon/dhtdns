@@ -1,4 +1,5 @@
 records = require "lib.records"
+socks5udp = require "lib.socks5udp"
 
 response_types =
   pong: true
@@ -171,10 +172,18 @@ new = (opts) ->
         return contact if contact.addr == addr
     nil
 
+  -- En mode passerelle SOCKS5, tout part encapsulé vers une adresse locale
+  -- unique ; c'est elle qui émet sur le maillage et renvoie les réponses.
   node.send_message = (addr, message) =>
     message.id = node.id
     message.v = 1
     frame = node.session\seal message
+    if node.socks5_udp
+      wrapped, err = socks5udp.wrap addr, frame
+      unless wrapped
+        node.log "encapsulation impossible: " .. tostring(err)
+        return
+      return node.loop\sendto node.handle, wrapped, node.socks5_udp
     node.loop\sendto node.handle, frame, addr
 
   node.finish_transaction = (tx, err, response) =>
@@ -382,7 +391,23 @@ new = (opts) ->
 
   node.loop = opts.loop
   node.session = opts.session
-  node.handle = node.loop\add_udp(opts.bind_ip, opts.bind_port, (frame, src) -> node\on_datagram(frame, src))
+  node.socks5_udp = nil
+  if opts.socks5_udp ~= nil and opts.socks5_udp ~= ""
+    ip, port = socks5udp.split_endpoint(opts.socks5_udp)
+    raw = ip and socks5udp.parse_ipv6(ip)
+    if raw
+      node.socks5_udp = "[" .. socks5udp.format_ipv6(raw) .. "]:" .. tostring(port)
+    else
+      node.socks5_udp = opts.socks5_udp
+  dispatch = (frame, src) ->
+    if node.socks5_udp
+      return unless src == node.socks5_udp
+      data, endpoint = socks5udp.unwrap frame
+      return unless data
+      node\on_datagram data, endpoint
+    else
+      node\on_datagram frame, src
+  node.handle = node.loop\add_udp(opts.bind_ip, opts.bind_port, dispatch)
   node.addr = node.handle\local_addr()
   node
 
