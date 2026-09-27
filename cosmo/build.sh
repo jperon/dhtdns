@@ -56,6 +56,7 @@ lib.fs=lib/fs.moon
 lib.net=lib/net.moon
 lib.records=lib/records.moon
 lib.resolver=lib/resolver.moon
+lib.socks5udp=lib/socks5udp.moon
 lib.store=lib/store.moon
 lib.toml=lib/toml.moon
 lib.transport=lib/transport.moon

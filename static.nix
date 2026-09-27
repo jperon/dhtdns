@@ -50,6 +50,8 @@ static.stdenv.mkDerivation {
     printf 'lib.records=%s\n' embedded/lib_records.lua >> embedded/modules.list
     moonc -p lib/resolver.moon > embedded/lib_resolver.lua
     printf 'lib.resolver=%s\n' embedded/lib_resolver.lua >> embedded/modules.list
+    moonc -p lib/socks5udp.moon > embedded/lib_socks5udp.lua
+    printf 'lib.socks5udp=%s\n' embedded/lib_socks5udp.lua >> embedded/modules.list
     moonc -p lib/store.moon > embedded/lib_store.lua
     printf 'lib.store=%s\n' embedded/lib_store.lua >> embedded/modules.list
     moonc -p lib/toml.moon > embedded/lib_toml.lua
