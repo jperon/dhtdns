@@ -328,9 +328,15 @@ new = (opts) ->
         return false unless payload.id == transaction.expected_id
       else
         return false unless transaction.addr == src
-      node\finish_transaction payload.n, nil, payload
+      -- Le contact est ajouté AVANT `finish_transaction` : un callback de
+      -- transaction émet souvent une requête (`dhtdns resolve` fait
+      -- `dht\get` depuis le callback de son `bootstrap`), et cette requête
+      -- part de `node\closest`, c'est-à-dire de la table de routage. Dans
+      -- l'autre ordre, elle partirait d'une table vide et n'atteindrait
+      -- personne.
       if valid_id payload.id
         node\add_contact payload.id, src
+      node\finish_transaction payload.n, nil, payload
       return true
 
     if valid_id payload.id

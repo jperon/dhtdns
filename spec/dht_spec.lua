@@ -233,6 +233,28 @@ describe("dht", function()
     assert.are.same(fresh, got)
   end)
 
+  it("enregistre le contact avant d'appeler le callback de transaction", function()
+    -- Un `dht\get` émis depuis le callback d'un ping (c'est ce que fait
+    -- `dhtdns resolve`) doit déjà voir le pair dans sa table de routage :
+    -- `on_datagram` ajoute donc le contact avant `finish_transaction`.
+    local loop = transport.new_loop()
+    local session = wire.new_session(string.rep("c", 32))
+    local a = dht.new { loop = loop, session = session, id = id("a0"), bind_ip = "::1", bind_port = 0 }
+    local b = dht.new { loop = loop, session = session, id = id("b0"), bind_ip = "::1", bind_port = 0 }
+    assert.are.equal(0, a:stats().contacts)
+    local seen
+    loop:add_timer(0, function()
+      a:ping(b.addr, function(response)
+        seen = { t = response and response.t, contacts = a:stats().contacts }
+        loop:stop()
+      end)
+    end)
+    loop:add_timer(5, function() loop:stop() end)
+    loop:run()
+    assert.are.same({ t = "pong", contacts = 1 }, seen)
+    assert.are.equal(1, a:stats().contacts)
+  end)
+
   it("signale le timeout d'une adresse morte", function()
     local loop = transport.new_loop()
     local session = wire.new_session(string.rep("t", 32))
