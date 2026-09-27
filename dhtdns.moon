@@ -90,7 +90,10 @@ load_id = (cfg) ->
 self_service = (cfg, id) ->
   { name: "_dhtdns._udp", port: cfg.node.port, instance: cfg.host.name, target: cfg.host.name, txt: { v: "1", id: id } }
 
-publish = (node, store_obj, cfg, id) ->
+-- `state` (optionnel) reçoit le nombre de nœuds atteints par la dernière
+-- publication : `state.reached`, remis à 0 au début de chaque cycle et
+-- porté au maximum des `count` rapportés par les `put`.
+publish = (node, store_obj, cfg, id, state) ->
   services = { self_service cfg, id }
   for service in *cfg.services or {}
     table.insert services, service
@@ -103,9 +106,11 @@ publish = (node, store_obj, cfg, id) ->
     services: services
     ts: os.time!
   }
+  state.reached = 0 if state
   for key, value in pairs values
     store_obj.put key, value
     node\put key, value, (count) ->
+      state.reached = math.max state.reached, count if state
       io.stderr\write "publication " .. key .. " (" .. tostring(count) .. ")\n" if verbose
   values
 
@@ -310,7 +315,11 @@ main = ->
     bind_port: cfg.node.port
     verbose: verbose
   }
-  publish node, store_obj, cfg, id
+  -- État de publication : `reached` = nœuds atteints par la dernière
+  -- publication. Un pair-contact appris par un `ping` entrant ne prouve pas
+  -- que notre dernière publication est partie : on s'en sert pour republicer.
+  publish_state = { reached: 0 }
+  publish node, store_obj, cfg, id, publish_state
   r = resolver.new dht: node, store: store_obj, zone: cfg.dns.zone, ttl: cfg.dns.ttl, loop: loop
   dns_handle = nil
   dns_handle = loop\add_udp cfg.dns.listen, cfg.dns.port, (data, src) ->
@@ -318,24 +327,31 @@ main = ->
       loop\sendto dns_handle, response, src if response
   republish = nil
   republish = =>
-    publish node, store_obj, cfg, id
+    publish node, store_obj, cfg, id, publish_state
     loop\add_timer cfg.dns.ttl / 2, republish
   loop\add_timer cfg.dns.ttl / 2, republish
-  -- tick périodique : purge les contacts morts et l'entrepôt, et relance le
-  -- bootstrap tant qu'aucun pair n'a jamais été contacté (réseau pas encore
-  -- prêt au démarrage : portable, VM). `loop\add_timer` n'est pas récursif,
-  -- d'où la ré-armée explicite, comme `republish`.
+  -- tick périodique : purge les contacts morts et l'entrepôt, et rattrape la
+  -- publication. `loop\add_timer` n'est pas récursif, d'où la ré-armée
+  -- explicite, comme `republish`.
+  --   - aucun contact : le réseau n'était pas prêt au démarrage, on relance le
+  --     bootstrap (portable, VM) ;
+  --   - contacts mais dernière publication à 0 nœud atteint (le seul contact
+  --     peut venir d'un `ping` entrant, et notre `put` n'est parti nulle
+  --     part) : on republie sur-le-champ.
   tick = nil
   tick = =>
     node\tick!
-    if node\stats!.contacts == 0 and #cfg.group.peers > 0
-      node\bootstrap cfg.group.peers, -> publish node, store_obj, cfg, id
+    if #cfg.group.peers > 0
+      if node\stats!.contacts == 0
+        node\bootstrap cfg.group.peers, -> publish node, store_obj, cfg, id, publish_state
+      else if publish_state.reached == 0
+        publish node, store_obj, cfg, id, publish_state
     loop\add_timer 60, tick
   loop\add_timer 60, tick
   loop\add_timer 30, => store_obj.save!
   -- Republier dès la fin du bootstrap : la publication initiale ci-dessus
   -- n'atteint personne, la table de routage étant vide avant le bootstrap.
-  node\bootstrap cfg.group.peers, -> publish node, store_obj, cfg, id
+  node\bootstrap cfg.group.peers, -> publish node, store_obj, cfg, id, publish_state
   loop\run!
 
 main! if is_main
