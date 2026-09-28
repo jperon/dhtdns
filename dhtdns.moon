@@ -396,7 +396,6 @@ main = ->
       publish node, store_obj, cfg, id, publish_state
     loop\add_timer 60, tick
   loop\add_timer 60, tick
-  loop\add_timer 60, tick
   -- Sauvegarde périodique de l'état : entrepôt puis table de routage. Ré-armée
   -- explicitement, `loop:add_timer` n'étant pas récursif. On n'écrit peers.json
   -- que si la table de routage est non vide : une liste vide ne doit pas

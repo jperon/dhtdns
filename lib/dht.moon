@@ -426,11 +426,11 @@ new = (opts) ->
         -- réponse (la forme texte peut différer de celle de `src`).
         if node.configured[addr] and valid_id response.id
           node.pinned[response.id] = true
-          -- Le contact correspondant a déjà été ajouté par `on_datagram`
-          -- avant le callback ; on le marque épinglé.
-          for index = 0, 160
-            for _, contact in ipairs(node.buckets[index])
-              contact.pinned = true if contact.id == response.id
+          -- `on_datagram` a pu appeler `add_contact` AVANT l'épinglage, sur un
+          -- bucket déjà plein : le pair configuré n'était alors pas entré.
+          -- On repasse donc par `add_contact`, qui pose `pinned` sur un
+          -- doublon et insère toujours un id épinglé.
+          node\add_contact response.id, addr
         node\find_node addr, node.id, (nodes_response) ->
           if nodes_response
             for _, entry in ipairs(nodes_response.nodes or {})

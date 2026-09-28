@@ -356,6 +356,61 @@ describe("dht", function()
     assert.is_true(knows_c)
   end)
 
+  it("épingle le pair configuré même si son bucket est déjà plein", function()
+    -- `on_datagram` appelle `add_contact` avant le callback du ping, donc
+    -- avant l'épinglage : sur un bucket déjà plein (k = 1), le pair
+    -- configuré n'était pas entré du tout. Le bootstrap doit le réinsérer.
+    local loop = transport.new_loop()
+    local session = wire.new_session(string.rep("f", 32))
+    local a = dht.new { loop = loop, session = session, id = id("a0"), bind_ip = "::1", bind_port = 0, k = 1 }
+    local b = dht.new { loop = loop, session = session, id = id("b0"), bind_ip = "::1", bind_port = 0 }
+    -- a0 et b0 diffèrent au premier chiffre : même bucket 0.
+    assert.are.equal(0, dht.common_prefix(a.id, b.id))
+    assert.is_true(a:add_contact(id("c0"), "[::1]:9"))
+    assert.are.equal(1, a:stats().contacts)
+    a:set_configured({ b.addr })
+    -- On observe la table de A juste après le callback du ping émis par
+    -- `bootstrap`, c'est-à-dire à l'instant du marquage : la réponse au
+    -- `find_node` qui suit ré-insère B et masquerait sinon le défaut.
+    local snapshot, was_pinned
+    local inner_ping = a.ping
+    a.ping = function(self, addr, cb)
+      return inner_ping(self, addr, function(response, err)
+        cb(response, err)
+        if not snapshot then
+          snapshot = {}
+          for _, bucket in pairs(self.buckets) do
+            for _, contact in ipairs(bucket) do
+              if contact.id == b.id then
+                snapshot[1] = contact
+                was_pinned = contact.pinned == true
+              end
+            end
+          end
+        end
+      end)
+    end
+    a:bootstrap({ b.addr }, function() loop:stop() end)
+    loop:add_timer(5, function() loop:stop() end)
+    loop:run()
+    a.ping = inner_ping
+    assert.is_true(a.pinned[b.id])
+    assert.is_not_nil(snapshot)
+    assert.is_true(was_pinned)
+    local entry
+    for _, contact in ipairs(a:contacts()) do
+      if contact.id == b.id then entry = contact end
+    end
+    assert.is_not_nil(entry)
+    local pinned = false
+    for _, bucket in pairs(a.buckets) do
+      for _, contact in ipairs(bucket) do
+        if contact.id == b.id then pinned = contact.pinned == true end
+      end
+    end
+    assert.is_true(pinned)
+  end)
+
   it("expose les contacts persistables", function()
     local loop = transport.new_loop()
     local session = wire.new_session(string.rep("p", 32))
