@@ -100,6 +100,7 @@ new = (opts) ->
     closed: false
     configured: {}
     pinned: {}
+    probing: {}
   for i = 0, 160
     node.buckets[i] = {}
 
@@ -159,6 +160,35 @@ new = (opts) ->
       if contact.failures >= 3 and not contact.pinned
         bucket[position] = { id: id, addr: addr, failures: 0, last_seen: os.time!, tx: nil, pinned: pinned }
         return true
+    -- Bucket plein, aucun remplaçable : on ne se remplace pas encore au
+    -- hasard. Un contact qui ne répond plus resterait sinon là jusqu'à ce
+    -- qu'on lui écrive. On sonde donc le plus ancien (Kademlia « ping before
+    -- evict ») et, s'il est muet, on prend sa place pour le nouveau venu.
+    return false if node.probing[index]
+    oldest = nil
+    for _, contact in ipairs bucket
+      continue if contact.pinned
+      if not oldest or contact.last_seen < oldest.last_seen
+        oldest = contact
+    -- Tous les contacts du bucket sont épinglés : on ne sonde personne.
+    return false unless oldest
+    node.probing[index] = true
+    node\ping oldest.addr, (response) ->
+      node.probing[index] = nil
+      -- Réponse : `note_success` a rafraîchi `last_seen` de `oldest` (via
+      -- `finish_transaction`), le nouveau venu est abandonné.
+      unless response
+        slot = node.buckets[index]
+        for position, contact in ipairs slot
+          if contact == oldest
+            known = false
+            for _, other in ipairs slot
+              known = true if other ~= contact and other.id == id
+            if known
+              table.remove slot, position
+            else
+              slot[position] = { id: id, addr: addr, failures: 0, last_seen: os.time!, tx: nil }
+            return
     false
 
   node.closest = (key_hex, count) =>

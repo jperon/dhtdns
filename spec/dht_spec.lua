@@ -295,11 +295,24 @@ describe("dht", function()
     local second = id("02")
     assert.is_true(node:add_contact(first, "first"))
     assert.is_true(node:add_contact(second, "second"))
+    -- Bucket plein, aucun remplaçable : le plus ancien (`first`, adresse
+    -- injoignable) est sondé et, muet, remplacé sur-le-champ par le nouveau
+    -- venu — d'où 2 contacts, et non 3.
+    -- Le nouveau venu n'est pas inséré de façon synchrone : il attend la
+    -- réponse de la sonde, et n'est abandonné que si l'ancien répond.
     assert.is_false(node:add_contact(pinned_id, "pinned"))
-    -- Épinglé : entre malgré le bucket plein.
+    loop:add_timer(5, function() loop:stop() end)
+    loop:run()
+    assert.are.equal(2, node:stats().contacts)
+    local replaced = false
+    for _, contact in ipairs(node.buckets[1]) do
+      if contact.id == pinned_id then replaced = true end
+    end
+    assert.is_true(replaced)
+    -- Épinglé : reste en place malgré le bucket plein.
     node.pinned[pinned_id] = true
     assert.is_true(node:add_contact(pinned_id, "pinned"))
-    assert.are.equal(3, node:stats().contacts)
+    assert.are.equal(2, node:stats().contacts)
     local live = 0
     for _, contact in ipairs(node:closest(id("00"), 8)) do
       if contact.id == pinned_id then live = live + 1 end
@@ -409,6 +422,65 @@ describe("dht", function()
       end
     end
     assert.is_true(pinned)
+  end)
+
+  it("sonde le plus ancien contact avant d'écarter un nouveau venu", function()
+    -- Bucket 1 (premier chiffre hexa commun entre `00`, `01` et `02`), k = 1.
+    local loop = transport.new_loop()
+    local session = wire.new_session(string.rep("q", 32))
+    local a = dht.new { loop = loop, session = session, id = id("00"), bind_ip = "::1", bind_port = 0, k = 1 }
+    assert.are.equal(1, dht.common_prefix(a.id, id("01")))
+    assert.are.equal(1, dht.common_prefix(a.id, id("02")))
+    local dead = id("01")
+    local fresh = id("02")
+    assert.is_true(a:add_contact(dead, "[::1]:1"))
+    assert.is_false(a:add_contact(fresh, "x"))
+    assert.is_true(a.probing[1])
+    -- Le ping fait 2 tentatives à 2 s : ~4 s avant l'échec.
+    loop:add_timer(5, function() loop:stop() end)
+    loop:run()
+    local ids = {}
+    for _, contact in ipairs(a.buckets[1]) do ids[contact.id] = true end
+    assert.is_true(ids[fresh])
+    assert.is_nil(ids[dead])
+    assert.are.same({}, a.probing)
+    assert.are.equal(1, a:stats().contacts)
+  end)
+
+  it("conserve un contact vivant qui répond à la sonde", function()
+    local loop = transport.new_loop()
+    local session = wire.new_session(string.rep("q", 32))
+    -- a0, b0 et c0 partagent le premier chiffre hexa : même bucket 0.
+    local a = dht.new { loop = loop, session = session, id = id("a0"), bind_ip = "::1", bind_port = 0, k = 1 }
+    local b = dht.new { loop = loop, session = session, id = id("b0"), bind_ip = "::1", bind_port = 0 }
+    local newcomer = id("c0")
+    assert.are.equal(0, dht.common_prefix(a.id, b.id))
+    assert.are.equal(0, dht.common_prefix(a.id, newcomer))
+    assert.is_true(a:add_contact(b.id, b.addr))
+    assert.is_false(a:add_contact(newcomer, "inconnu"))
+    assert.is_true(a.probing[0])
+    loop:add_timer(2, function() loop:stop() end)
+    loop:run()
+    local ids = {}
+    for _, contact in ipairs(a.buckets[0]) do ids[contact.id] = true end
+    assert.is_true(ids[b.id])
+    assert.is_nil(ids[newcomer])
+    assert.are.same({}, a.probing)
+    assert.are.equal(1, a:stats().contacts)
+  end)
+
+  it("ne sonde jamais un contact épinglé", function()
+    local loop = transport.new_loop()
+    local session = wire.new_session(string.rep("q", 32))
+    local a = dht.new { loop = loop, session = session, id = id("00"), bind_ip = "::1", bind_port = 0, k = 1 }
+    local pinned = id("01")
+    a.pinned[pinned] = true
+    assert.is_true(a:add_contact(pinned, "[::1]:1"))
+    assert.is_false(a:add_contact(id("02"), "x"))
+    assert.are.same({}, a.probing)
+    assert.are.same({}, a.transactions)
+    assert.are.equal(1, a:stats().contacts)
+    loop:stop()
   end)
 
   it("expose les contacts persistables", function()
