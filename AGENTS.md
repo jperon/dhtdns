@@ -1,8 +1,9 @@
 # dhtdns — directives pour les agents de code
 
 Service DNS pair-à-pair sur Yggdrasil. DHT Kademlia, PSK de groupe, zone
-`.y`. Code en **MoonScript** (compilé par `moonc`), cibles LuaJIT (Nix) et
-Lua 5.4 (Cosmo). Ce fichier contient des règles impératives, actionnables et
+`.y`. Code en **MoonScript** (compilé par `moonc`), cibles LuaJIT (`.#default`,
+backend ffi) et Lua 5.4 + dhtmod (`.{static,static-aarch64,static-armv7}` et
+`.#cosmo`). Ce fichier contient des règles impératives, actionnables et
 vérifiables : n'écris aucune règle sans preuve dans le dépôt.
 
 ## Projet
@@ -10,7 +11,9 @@ vérifiables : n'écris aucune règle sans preuve dans le dépôt.
 - Travailler dans `/home/jacques/programmes/net/dhtdns`.
 - Garder le périmètre : ne modifier que les fichiers nécessaires à la demande
   en cours.
-- Compiler avec `moonc`, viser LuaJIT (Nix) et Lua 5.4 (Cosmo).
+- Compiler avec `moonc`, viser le backend ffi sous LuaJIT (`.#default`) et le
+  backend `dhtmod` sous Lua 5.4 (`.#static`, `.#static-aarch64`,
+  `.#static-armv7`, `.#cosmo`).
 - Ne pas inventer de fait : si une information n'est pas vérifiable dans le
   dépôt, ne pas coder et le signaler.
 
@@ -41,8 +44,8 @@ Règles absolues :
 
 ## Deux backends natifs
 
-- `lib/*.moon` choisissent au chargement `ffi` (LuaJIT) ou le module C
-  `dhtmod` (Cosmo / Lua 5.4).
+- `lib/*.moon` choisissent au chargement `ffi` (LuaJIT, `.#default`) ou le
+  module C `dhtmod` (Lua 5.4 : builds statiques zig et APE Cosmo).
 - Ajouter toute primitive native nouvelle **dans les deux** backends, exposée
   sous le même nom.
 - Ne pas utiliser `jit.*` : indisponible sous Cosmo.
@@ -53,19 +56,32 @@ Règles absolues :
 
 ## Crypto
 
-- BLAKE2b + XChaCha20-Poly1305 : Monocypher côté LuaJIT, `cosmo/dhtmod.c`
-  côté Cosmo.
+- BLAKE2b + XChaCha20-Poly1305 : Monocypher côté LuaJIT (backend ffi),
+  `cosmo/dhtmod.c` côté Lua 5.4 (static zig et Cosmo).
 - Garder le format filaire **byte-compatible** : ne pas changer le nonce
   (24 octets), l'`ad`, ni les primitives sans mettre à jour le KAT dans
   `--selftest`.
 
 ## Tests
 
-- Garder `busted spec` vert : **121 tests** après toute modification.
+- Garder `busted spec` vert : **121 tests** après toute modification (la
+  suite tourne encore sous LuaJIT/ffi à cette étape).
 - Couche Cosmo : `nix build .#cosmo` (build pur), puis `--selftest`
   (**17/17**), puis `cosmo/two-nodes.sh` (**PASS**).
+- Couche statique Lua 5.4/dhtmod : `nix build .#static` puis `--selftest`
+  (**17/17**), puis `cosmo/two-nodes.sh <out>/bin/dhtdns` (**PASS**).
+  `.#static-aarch64` et `.#static-armv7` passent le même `--selftest` via
+  `qemu-aarch64` et `qemu-arm` (`nix-shell -p qemu`).
 - Ne jamais annoncer un succès sans avoir exécuté la commande et vérifié sa
   sortie.
+
+## Liste de modules embarqués
+
+- La liste `nom=chemin` des modules embarqués est unique : `modules.list` à la
+  racine, lue par `cosmo/build.sh`, `cosmo/build-aarch64.sh` et `static.nix`.
+  Ne pas la dupliquer dans ces trois fichiers. Les chemins sont relatifs à la
+  racine et les `.moon` sont précompilés par `cosmo/embed.lua` (variable
+  `MOONC`).
 
 ## Build Cosmo
 
@@ -75,19 +91,23 @@ Règles absolues :
   `nix flake update dhtdns` dans `/etc/nixos` : l'input `path:` est épinglé par
   `narHash`, et sans repin l'ancien paquet est réutilisé silencieusement.
 
-## Build statique armv7 (zig cc)
+## Builds statiques (zig cc)
 
-- `static-armv7` ne passe pas par `pkgsCross.armv7l-hf-multiplatform` : son
-  `pkgsStatic.stdenv.cc` est absent du binaire cache et se recompile depuis
-  les sources (GCC + musl) à chaque mise à jour de nixpkgs. Il utilise `zig cc`
-  (`-target arm-linux-musleabihf -mcpu=cortex_a15`, réglage OpenWrt ipq806x),
-  `zig` et sa musl étant en cache.
-- `static.nix` accepte `zigTarget`/`zigCpu` ; LuaJIT y est rebâti depuis
-  `pkgs.luajit.src` (même version) avec `HOST_CC="zig cc -target x86-linux-musl"`
-  (buildvm 32 bits), et un shim `__aeabi_l2d`→`__floatdidf` est ajouté à
-  `libluajit.a` (compiler-rt ne fournit que les noms EABI). L'unwind externe
-  est désactivé (`-DLUAJIT_NO_UNWIND`) faute de `__gnu_unwind_frame` dans
-  libunwind/zig.
+- `static.nix` construit le même binaire que l'APE Cosmo — Lua 5.4 +
+  `cosmo/dhtmod.c` + `cosmo/lua_dhtdns.c` + sources embarquées — avec
+  `zig cc -target <triplet>` : aucune dépendance à LuaJIT, Monocypher,
+  `pkgsCross` ni `pkgsStatic`, donc aucune dérivation `gcc`/`binutils`/`musl`
+  croisée à construire.
+- Triplets : `x86_64-linux-musl` (`.#static`), `aarch64-linux-musl`
+  (`.#static-aarch64`), `arm-linux-musleabihf` avec `-mcpu=cortex_a15`
+  (`.#static-armv7`, réglage OpenWrt ipq806x). `zigTarget`/`zigCpu` sont les
+  paramètres de `static.nix`.
+- `lua.a` est assemblé depuis `cosmo/third_party/lua` (mêmes fichiers que
+  `cosmo/build-lua.sh`) par `zig ar`. Les outils hôte (interpréteur
+  `pkgs.lua5_4` et `moonc` de `pkgs.lua5_4.pkgs.moonscript`) ne servent qu'au
+  build, jamais liés.
+- Mesuré (builds de cette étape) : x86_64 3 122 560 o, aarch64 3 253 096 o,
+  armv7 2 846 860 o, chacun `--selftest` 17/17.
 
 ## APE et systemd
 
@@ -97,12 +117,15 @@ Règles absolues :
 - L'APE fat ne s'exécute pas depuis un store en lecture seule (auto-réécriture)
   : le copier hors du store, ou utiliser le loader.
 
-## Lanceur statique
+## Lanceur LuaJIT (`.#default`)
 
-- `launcher.c` n'accepte que des adresses d'écoute **IPv6** :
-  `parse_endpoint2` appelle `inet_pton(AF_INET6)`, donc
-  `dns.listen = "127.0.0.1"` échoue avec « invalid IPv6 endpoint ». Écrire
-  `::1`. (Le backend Cosmo accepte l'IPv4.)
+- `launcher.c` (utilisé seulement par `.#default` sous LuaJIT) n'accepte que
+  des adresses d'écoute **IPv6** : `parse_endpoint2` appelle
+  `inet_pton(AF_INET6)`, donc `dns.listen = "127.0.0.1"` échoue avec
+  « invalid IPv6 endpoint ». Écrire `::1`.
+- Les builds Lua 5.4/dhtmod (`static*`, `cosmo`) passent par
+  `cosmo/lua_dhtdns.c` : `dhtmod` mappe les littéraux IPv4 sur un socket
+  `AF_INET6`, et leur `--selftest` binde et échange bien via `127.0.0.1`.
 
 ## Module NixOS
 
@@ -121,11 +144,11 @@ Règles absolues :
 - `moonc -p` — précompiler un `.moon` vers stdout.
 - `busted spec` — suite de tests Lua (121).
 - `nix build .#cosmo` — APE x86_64 (build pur).
-- `nix build .#static` — binaire statique musl x86_64.
-- `nix build .#static-aarch64` — binaire statique musl aarch64 (sortie
-  définie seulement sur `x86_64-linux`, cf. `flake.nix`).
-- `nix build .#static-armv7` — binaire statique musl ARMv7 hard-float via
-  `zig cc` (sortie définie seulement sur `x86_64-linux`).
+- `nix build .#static` — binaire statique musl x86_64 (Lua 5.4 + dhtmod).
+- `nix build .#static-aarch64` — binaire statique musl aarch64 (Lua 5.4 +
+  dhtmod ; sortie définie seulement sur `x86_64-linux`, cf. `flake.nix`).
+- `nix build .#static-armv7` — binaire statique musl ARMv7 hard-float (Lua
+  5.4 + dhtmod) via `zig cc` (sortie définie seulement sur `x86_64-linux`).
 - `cosmo/build.sh` — construire `dhtdns.com` hors Nix.
 - `cosmo/two-nodes.sh` — test de bout en bout à deux nœuds.
 - `nix flake update dhtdns` — (exécuter dans `/etc/nixos`) repinner l'input
