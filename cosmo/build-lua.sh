@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # Build a static `lua.a` for a Cosmopolitan target from the vendored Lua
-# sources (provenance and SHA-256 in cosmo/third_party/lua55/README.md for
-# 5.5; the 5.4.3 copy in cosmo/third_party/lua has no provenance file). The
+# sources (provenance and SHA-256 in cosmo/third_party/lua/README.md). The
 # cosmocc release ships `libcosmo.a` but no Lua archive, so dhtdns compiles
-# its own; the source set is exactly the version's CORE_O + LIB_O (no
+# its own; the source set is exactly the vendored version's CORE_O + LIB_O (no
 # interpreter, no test library).
 #
 # Usage: cosmo/build-lua.sh [OUTPUT]      (ARCH=x86_64 or aarch64)
@@ -12,7 +11,6 @@
 #   ARCH        target architecture (default x86_64)
 #   CC / AR     compiler and archiver (default <ARCH>-unknown-cosmo-{cc,ar})
 #   BUILD_DIR   scratch directory (default <root>/build/cosmo-lua-<ARCH>)
-#   LUA_VERSION vendored Lua version: 5.5 (default) or 5.4
 #   LUA_SRC     override the vendored source directory
 set -euo pipefail
 
@@ -24,39 +22,17 @@ CC="${COSMO_CC:-$ARCH-unknown-cosmo-cc}"
 AR="${COSMO_AR:-$ARCH-unknown-cosmo-ar}"
 OUTPUT="${1:-$root/build/cosmo-lua-$ARCH/lua.a}"
 BUILD="${BUILD_DIR:-$(dirname "$OUTPUT")}"
-LUA_VERSION="${LUA_VERSION:-5.5}"
+LUA_SRC="${LUA_SRC:-${root}/cosmo/third_party/lua}"
 
-# CORE_O + LIB_O from the version's src/Makefile, no interpreter, no test
-# library. Lua 5.4.3 and Lua 5.5.0 happen to share the exact same object
-# list, but the mapping is kept per version so a future divergence is a
-# local edit rather than a silent miscompile.
-case "$LUA_VERSION" in
-  5.4)
-    lua_src="${root}/cosmo/third_party/lua"
-    sources="
+# CORE_O + LIB_O from the vendored src/Makefile, no interpreter, no test
+# library.
+sources="
 lapi.c lcode.c lctype.c ldebug.c ldo.c ldump.c lfunc.c lgc.c llex.c lmem.c
 lobject.c lopcodes.c lparser.c lstate.c lstring.c ltable.c ltm.c lundump.c
 lvm.c lzio.c
 lauxlib.c lbaselib.c lcorolib.c ldblib.c liolib.c lmathlib.c loadlib.c
 loslib.c lstrlib.c ltablib.c lutf8lib.c linit.c
 "
-    ;;
-  5.5)
-    lua_src="${root}/cosmo/third_party/lua55"
-    sources="
-lapi.c lcode.c lctype.c ldebug.c ldo.c ldump.c lfunc.c lgc.c llex.c lmem.c
-lobject.c lopcodes.c lparser.c lstate.c lstring.c ltable.c ltm.c lundump.c
-lvm.c lzio.c
-lauxlib.c lbaselib.c lcorolib.c ldblib.c liolib.c lmathlib.c loadlib.c
-loslib.c lstrlib.c ltablib.c lutf8lib.c linit.c
-"
-    ;;
-  *)
-    echo "LUA_VERSION inconnue : $LUA_VERSION (attendu 5.4 ou 5.5)" >&2
-    exit 1
-    ;;
-esac
-LUA_SRC="${LUA_SRC:-$lua_src}"
 
 # Prefer the toolchain that ships with $COSMO over anything already on PATH
 # (a system /opt/cosmo may provide same-named wrappers with a different layout).
@@ -67,8 +43,8 @@ command -v "$CC" >/dev/null 2>&1 || { echo "$CC introuvable" >&2; exit 1; }
 command -v "$AR" >/dev/null 2>&1 || { echo "$AR introuvable" >&2; exit 1; }
 [ -d "$LUA_SRC" ] || { echo "sources Lua introuvables ($LUA_SRC)" >&2; exit 1; }
 
-echo "Lua $LUA_VERSION from $LUA_SRC"
-objdir="$BUILD/lua-obj-$LUA_VERSION-$ARCH"
+echo "Lua from $LUA_SRC"
+objdir="$BUILD/lua-obj-$ARCH"
 mkdir -p "$objdir"
 rm -f "$objdir"/*.o
 

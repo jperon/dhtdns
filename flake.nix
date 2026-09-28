@@ -46,22 +46,7 @@
             zigTarget = "arm-linux-musleabihf";
             zigCpu = "cortex_a15";
           };
-          # Trial outputs compiling against the vendored Lua 5.5.0 (the
-          # default stays Lua 5.4 until the switch is decided).
-          static-lua55 = pkgs.callPackage ./static.nix {
-            zigTarget = "x86_64-linux-musl";
-            luaVersion = "5.5";
-          };
-          static-armv7-lua55 = pkgs.callPackage ./static.nix {
-            zigTarget = "arm-linux-musleabihf";
-            zigCpu = "cortex_a15";
-            luaVersion = "5.5";
-          };
           cosmo = pkgs.callPackage ./cosmo.nix { cosmoccToolchain = cosmocc; };
-          cosmo-lua55 = pkgs.callPackage ./cosmo.nix {
-            cosmoccToolchain = cosmocc;
-            luaVersion = "5.5";
-          };
           cosmo-aarch64 = pkgs.callPackage ./cosmo.nix {
             cosmoccToolchain = cosmocc;
             arch = "aarch64";

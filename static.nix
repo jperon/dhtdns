@@ -13,7 +13,6 @@
 # embeds text, no bytecode), so the host version cannot change the binary.
 { lib, pkgs, zigTarget ? "x86_64-linux-musl"
 , zigCpu ? null
-, luaVersion ? "5.5"
 , source ? ./. }:
 
 let
@@ -25,41 +24,18 @@ let
   cc = "${zig}/bin/zig cc ${targetFlag} -O2 -fno-sanitize=undefined";
   ar = "${zig}/bin/zig ar rcs";
 
-  # Vendored Lua sources under cosmo/third_party/{lua,lua55} (same provenance
-  # as the Cosmo APE); CORE_O + LIB_O of src/Makefile, no interpreter, no test
-  # library. Lua 5.4.3 and Lua 5.5.0 share the exact same object list; the
-  # directory is selected by `luaVersion` (default 5.4, unchanged).
-  luaVendors = {
-    "5.4" = {
-      dir = "cosmo/third_party/lua";
-      sources = [
-        "lapi.c" "lcode.c" "lctype.c" "ldebug.c" "ldo.c" "ldump.c" "lfunc.c"
-        "lgc.c" "llex.c" "lmem.c" "lobject.c" "lopcodes.c" "lparser.c"
-        "lstate.c" "lstring.c" "ltable.c" "ltm.c" "lundump.c" "lvm.c" "lzio.c"
-        "lauxlib.c" "lbaselib.c" "lcorolib.c" "ldblib.c" "liolib.c"
-        "lmathlib.c" "loadlib.c" "loslib.c" "lstrlib.c" "ltablib.c"
-        "lutf8lib.c" "linit.c"
-      ];
-    };
-    "5.5" = {
-      dir = "cosmo/third_party/lua55";
-      sources = [
-        "lapi.c" "lcode.c" "lctype.c" "ldebug.c" "ldo.c" "ldump.c" "lfunc.c"
-        "lgc.c" "llex.c" "lmem.c" "lobject.c" "lopcodes.c" "lparser.c"
-        "lstate.c" "lstring.c" "ltable.c" "ltm.c" "lundump.c" "lvm.c" "lzio.c"
-        "lauxlib.c" "lbaselib.c" "lcorolib.c" "ldblib.c" "liolib.c"
-        "lmathlib.c" "loadlib.c" "loslib.c" "lstrlib.c" "ltablib.c"
-        "lutf8lib.c" "linit.c"
-      ];
-    };
-  };
-  luaVendor = luaVendors.${luaVersion} or (throw
-    "luaVersion non supportée : ${luaVersion} (attendu 5.4 ou 5.5)");
-  luaSources = luaVendor.sources;
-  luaInclude = luaVendor.dir;
-  # Empty for the default 5.4 so the 5.4 build script stays byte-identical to
-  # the pre-luaVersion one (same derivation, same output hash).
-  luaTag = lib.optionalString (luaVersion != "5.4") " (Lua ${luaVersion})";
+  # Vendored Lua sources under cosmo/third_party/lua (provenance and SHA-256
+  # in its README.md, same sources as the Cosmo APE); CORE_O + LIB_O of
+  # src/Makefile, no interpreter, no test library.
+  luaSources = [
+    "lapi.c" "lcode.c" "lctype.c" "ldebug.c" "ldo.c" "ldump.c" "lfunc.c"
+    "lgc.c" "llex.c" "lmem.c" "lobject.c" "lopcodes.c" "lparser.c"
+    "lstate.c" "lstring.c" "ltable.c" "ltm.c" "lundump.c" "lvm.c" "lzio.c"
+    "lauxlib.c" "lbaselib.c" "lcorolib.c" "ldblib.c" "liolib.c"
+    "lmathlib.c" "loadlib.c" "loslib.c" "lstrlib.c" "ltablib.c"
+    "lutf8lib.c" "linit.c"
+  ];
+  luaInclude = "cosmo/third_party/lua";
 
   # Keep zig's caches inside $TMPDIR: the store is read-only and an explicit
   # cache directory avoids polluting `$HOME` in the sandbox.
@@ -81,7 +57,7 @@ pkgs.stdenvNoCC.mkDerivation {
   buildPhase = zigCache + ''
     runHook preBuild
 
-    echo "[1/3] building lua.a for ${zigTarget}${luaTag}"
+    echo "[1/3] building lua.a for ${zigTarget}"
     mkdir -p lua-obj
     for src in ${lib.concatStringsSep " " luaSources}; do
       ${cc} -c -O2 -I ${luaInclude} \
