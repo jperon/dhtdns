@@ -43,29 +43,6 @@ command -v "$MOONC" >/dev/null 2>&1 || { echo "moonc introuvable (MOONC=$MOONC)"
 command -v "$LUA" >/dev/null 2>&1 || { echo "interpréteur Lua introuvable (LUA=$LUA)" >&2; exit 1; }
 
 mkdir -p "$BUILD"
-rm -f "$BUILD/modules.list"
-
-modules="
-dhtdns=dhtdns.moon
-lib.config=lib/config.moon
-lib.crypto=lib/crypto.moon
-lib.dht=lib/dht.moon
-lib.dns=lib/dns.moon
-lib.fs=lib/fs.moon
-lib.net=lib/net.moon
-lib.records=lib/records.moon
-lib.resolver=lib/resolver.moon
-lib.socks5udp=lib/socks5udp.moon
-lib.store=lib/store.moon
-lib.toml=lib/toml.moon
-lib.transport=lib/transport.moon
-lib.wire=lib/wire.moon
-lib.json=lib/json.lua
-bit=cosmo/bit.lua
-"
-for entry in $modules; do
-  printf '%s\n' "$entry" >> "$BUILD/modules.list"
-done
 
 if [ ! -f "$LUA_LIB" ]; then
   echo "[0/5] building aarch64 lua.a"
@@ -74,8 +51,9 @@ if [ ! -f "$LUA_LIB" ]; then
 fi
 
 echo "[1/5] embedding + precompiling Lua/MoonScript modules"
+# The single embedded-module list lives at the repository root (modules.list).
 MOONC="$MOONC" "$LUA" cosmo/embed.lua \
-  "$BUILD/embedded_sources.c" "$BUILD/embedded_sources.h" "$BUILD/modules.list"
+  "$BUILD/embedded_sources.c" "$BUILD/embedded_sources.h" "$root/modules.list"
 
 echo "[2/5] linking raw aarch64 ELF"
 "$AARCH64_CC" -O2 \

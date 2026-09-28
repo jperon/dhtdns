@@ -44,34 +44,12 @@ if [ ! -f "$LUA_LIB" ]; then
   LUA_LIB="$BUILD/lua.a"
 fi
 
-rm -f "$BUILD/modules.list"
-
-modules="
-dhtdns=dhtdns.moon
-lib.config=lib/config.moon
-lib.crypto=lib/crypto.moon
-lib.dht=lib/dht.moon
-lib.dns=lib/dns.moon
-lib.fs=lib/fs.moon
-lib.net=lib/net.moon
-lib.records=lib/records.moon
-lib.resolver=lib/resolver.moon
-lib.socks5udp=lib/socks5udp.moon
-lib.store=lib/store.moon
-lib.toml=lib/toml.moon
-lib.transport=lib/transport.moon
-lib.wire=lib/wire.moon
-lib.json=lib/json.lua
-bit=cosmo/bit.lua
-"
-for entry in $modules; do
-  printf '%s\n' "$entry" >> "$BUILD/modules.list"
-done
-
 echo "[1/4] embedding + precompiling Lua/MoonScript modules"
+# The single embedded-module list lives at the repository root, shared with
+# cosmo/build-aarch64.sh and static.nix (see modules.list).
 # embed.lua runs moonc on the .moon entries (MOONC propagated through env).
 MOONC="$MOONC" "$LUA" cosmo/embed.lua \
-  "$BUILD/embedded_sources.c" "$BUILD/embedded_sources.h" "$BUILD/modules.list"
+  "$BUILD/embedded_sources.c" "$BUILD/embedded_sources.h" "$root/modules.list"
 
 echo "[2/4] compiling x86_64 APE with $CC"
 "$CC" -O2 \
