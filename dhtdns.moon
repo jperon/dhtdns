@@ -16,9 +16,7 @@ resolver = require "lib.resolver"
 net = require "lib.net"
 dns = require "lib.dns"
 fs = require "lib.fs"
-ffi_ok = pcall require, "ffi"
-dhtmod = require "dhtmod" unless ffi_ok
-native = _G.DHTDNS_EMBEDDED_LIBC
+dhtmod = require "dhtmod"
 
 arg = _G.arg or {}
 is_main = arg[0] and arg[0]\match "dhtdns"
@@ -131,16 +129,7 @@ show_record = (record, rtype, zone) ->
   else
     raw = crypto.hex_decode record.rdata
     if rtype == 28
-      if dhtmod
-        line = dhtmod.inet_ntop 10, raw
-      else if native
-        line = native.inet_ntop 10, raw
-      else
-        ffi = require "ffi"
-        ffi.cdef [[int inet_ntop(int af, const char *src, char *dst, unsigned int size);]]
-        buffer = ffi.new "char[64]"
-        ffi.C.inet_ntop 10, raw, buffer, 64
-        line = ffi.string buffer
+      line = dhtmod.inet_ntop 10, raw
     else
       line = crypto.hex_encode raw
   print line
@@ -249,79 +238,56 @@ selftest = ->
   second = crypto.random_bytes 32
   check "getrandom(32) distincts", #first == 32 and first != second
 
-  if dhtmod
-    -- Vecteurs RFC 8439 validant ChaCha20 (bloc) et Poly1305 séparément.
-    rfc_key = crypto.hex_decode "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
-    rfc_nonce = crypto.hex_decode "000000090000004a00000000"
-    keystream = dhtmod.chacha20 rfc_key, 1, rfc_nonce, string.rep("\0", 64)
-    check "ChaCha20 RFC 8439 §2.4.2", crypto.hex_encode(keystream) ==
-      "10f1e7e4d13b5915500fdd1fa32071c4c7d1f4c733c068030422aa9ac3d46c4ed2826446079faa0914c2d705d98b02a2b5129cd1de164eb9cbd083e8a2503c4e"
+  -- Vecteurs RFC 8439 validant ChaCha20 (bloc) et Poly1305 séparément.
+  rfc_key = crypto.hex_decode "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+  rfc_nonce = crypto.hex_decode "000000090000004a00000000"
+  keystream = dhtmod.chacha20 rfc_key, 1, rfc_nonce, string.rep("\0", 64)
+  check "ChaCha20 RFC 8439 §2.4.2", crypto.hex_encode(keystream) ==
+    "10f1e7e4d13b5915500fdd1fa32071c4c7d1f4c733c068030422aa9ac3d46c4ed2826446079faa0914c2d705d98b02a2b5129cd1de164eb9cbd083e8a2503c4e"
 
-    poly_key = crypto.hex_decode "85d6be7857556d337f4452fe42d506a80103808afb0db2fd4abff6af4149f51b"
-    poly_tag = dhtmod.poly1305 poly_key, "Cryptographic Forum Research Group"
-    check "Poly1305 RFC 8439 §2.6.2", crypto.hex_encode(poly_tag) == "a8061dc1305136c6c22b8baf0c0127a9"
+  poly_key = crypto.hex_decode "85d6be7857556d337f4452fe42d506a80103808afb0db2fd4abff6af4149f51b"
+  poly_tag = dhtmod.poly1305 poly_key, "Cryptographic Forum Research Group"
+  check "Poly1305 RFC 8439 §2.6.2", crypto.hex_encode(poly_tag) == "a8061dc1305136c6c22b8baf0c0127a9"
 
-    fd = dhtmod.socket_udp!
-    ok, bind_err = dhtmod.bind fd, "::1", 0
-    check "socket UDP + bind ::1", ok == true, bind_err and tostring(bind_err)
-    if ok
-      address = dhtmod.local_addr fd
-      check "adresse locale ::1", type(address) == "string" and address\match("^%[::1%]:%d+$") != nil, tostring address
-      port = address and tonumber address\match ":(%d+)$"
-      if port
-        dhtmod.sendto fd, "selftest-udp", "::1", port
-        ready = dhtmod.poll { fd }, 200
-        received = nil
-        if ready and #ready > 0
-          received = dhtmod.recvfrom fd
-        check "UDP sendto/recvfrom ::1", received == "selftest-udp", tostring received
-      dhtmod.close fd
+  fd = dhtmod.socket_udp!
+  ok, bind_err = dhtmod.bind fd, "::1", 0
+  check "socket UDP + bind ::1", ok == true, bind_err and tostring(bind_err)
+  if ok
+    address = dhtmod.local_addr fd
+    check "adresse locale ::1", type(address) == "string" and address\match("^%[::1%]:%d+$") != nil, tostring address
+    port = address and tonumber address\match ":(%d+)$"
+    if port
+      dhtmod.sendto fd, "selftest-udp", "::1", port
+      ready = dhtmod.poll { fd }, 200
+      received = nil
+      if ready and #ready > 0
+        received = dhtmod.recvfrom fd
+      check "UDP sendto/recvfrom ::1", received == "selftest-udp", tostring received
+    dhtmod.close fd
 
-    fd6 = dhtmod.socket_udp!
-    ok6, bind_err6 = dhtmod.bind fd6, "::", 0
-    check "socket UDP + bind :: (adresse non spécifiée)", ok6 == true, bind_err6 and tostring(bind_err6)
-    if ok6
-      address6 = dhtmod.local_addr fd6
-      check "adresse locale ::", type(address6) == "string" and address6\match("^%[::%]:%d+$") != nil, tostring address6
-      dhtmod.close fd6
+  fd6 = dhtmod.socket_udp!
+  ok6, bind_err6 = dhtmod.bind fd6, "::", 0
+  check "socket UDP + bind :: (adresse non spécifiée)", ok6 == true, bind_err6 and tostring(bind_err6)
+  if ok6
+    address6 = dhtmod.local_addr fd6
+    check "adresse locale ::", type(address6) == "string" and address6\match("^%[::%]:%d+$") != nil, tostring address6
+    dhtmod.close fd6
 
-    fd4 = dhtmod.socket_udp!
-    ok4, bind_err4 = dhtmod.bind fd4, "127.0.0.1", 0
-    check "socket UDP + bind 127.0.0.1", ok4 == true, bind_err4 and tostring(bind_err4)
-    if ok4
-      address4 = dhtmod.local_addr fd4
-      check "adresse locale 127.0.0.1", type(address4) == "string" and address4\match("^%[.+%]:%d+$") != nil, tostring address4
-      port4 = address4 and tonumber address4\match ":(%d+)$"
-      if port4
-        dhtmod.sendto fd4, "selftest-udp4", "127.0.0.1", port4
-        ready4 = dhtmod.poll { fd4 }, 200
-        received4 = nil
-        if ready4 and #ready4 > 0
-          received4 = dhtmod.recvfrom fd4
-        check "UDP sendto/recvfrom 127.0.0.1", received4 == "selftest-udp4", tostring received4
-      dhtmod.close fd4
-  else
-    backend = transport.backend or "inconnu"
-    loop = transport.new_loop!
-    received = nil
-    on_udp = (data, source) ->
-      received = data
-      loop\stop!
-    bound, handle = pcall -> loop\add_udp "::1", 0, on_udp
-    check "socket UDP + bind ::1 (transport)", bound == true, (if bound then nil else tostring handle)
-    if bound
-      address = handle.local_addr!
-      check "adresse locale ::1 (transport)", type(address) == "string" and address\match("^%[::1%]:%d+$") != nil, tostring address
-      if type(address) == "string"
-        loop\sendto handle, "selftest-udp", address
-      loop\add_timer 0.5, -> loop\stop!
-      loop\run!
-      check "UDP sendto/recvfrom ::1 (transport)", received == "selftest-udp", tostring received
-    loop2 = transport.new_loop!
-    bound2, handle2 = pcall -> loop2\add_udp "::", 0, (data, source) ->
-    check "socket UDP + bind :: (transport)", bound2 == true, (if bound2 then nil else tostring handle2)
-    io.write "  [ -- ] ChaCha20/Poly1305 RFC 8439 — non applicable (backend " .. backend .. ")\n"
-    io.write "  [ -- ] sockets IPv4 127.0.0.1 — non applicable (backend " .. backend .. ")\n"
+  fd4 = dhtmod.socket_udp!
+  ok4, bind_err4 = dhtmod.bind fd4, "127.0.0.1", 0
+  check "socket UDP + bind 127.0.0.1", ok4 == true, bind_err4 and tostring(bind_err4)
+  if ok4
+    address4 = dhtmod.local_addr fd4
+    check "adresse locale 127.0.0.1", type(address4) == "string" and address4\match("^%[.+%]:%d+$") != nil, tostring address4
+    port4 = address4 and tonumber address4\match ":(%d+)$"
+    if port4
+      dhtmod.sendto fd4, "selftest-udp4", "127.0.0.1", port4
+      ready4 = dhtmod.poll { fd4 }, 200
+      received4 = nil
+      if ready4 and #ready4 > 0
+        received4 = dhtmod.recvfrom fd4
+      check "UDP sendto/recvfrom 127.0.0.1", received4 == "selftest-udp4", tostring received4
+    dhtmod.close fd4
 
   -- Drapeaux de la réponse DNS : bit.bor doit être variadique, sinon le bit RA
   -- (0x0080) et le RCODE (3) sont perdus sous Cosmo (0x8400 au lieu de 0x8483).
@@ -333,7 +299,7 @@ selftest = ->
 
   -- Troncature TC sans EDNS (RFC 1035 §4.2.1, RFC 2181 §9) : 40 AAAA ne
   -- tiennent pas dans 512 octets. `&` n'existe pas en Lua 5.4 : on teste le
-  -- bit 9 (0x0200) par une division, comme pour LuaJIT et Cosmo.
+  -- bit 9 (0x0200) par une division, sous Lua 5.4 comme sous Cosmo.
   q_tc = dns.parse_query u16(0x1234) .. u16(0x0100) .. u16(1) .. u16(0) .. u16(0) .. u16(0) ..
     dns.encode_name("x.y") .. u16(28) .. u16(1)
   many = {}
