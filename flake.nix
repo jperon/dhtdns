@@ -20,6 +20,9 @@
             static-aarch64 = pkgs.callPackage ./static.nix {
               targetPkgs = pkgs.pkgsCross.aarch64-multiplatform;
             };
+            static-armv7 = pkgs.callPackage ./static.nix {
+              targetPkgs = pkgs.pkgsCross.armv7l-hf-multiplatform;
+            };
             cosmo = pkgs.callPackage ./cosmo.nix { cosmoccToolchain = cosmocc; };
             cosmo-aarch64 = pkgs.callPackage ./cosmo.nix {
               cosmoccToolchain = cosmocc;

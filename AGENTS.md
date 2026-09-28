@@ -110,6 +110,7 @@ Règles absolues :
 - `nix build .#static` — binaire statique musl x86_64.
 - `nix build .#static-aarch64` — binaire statique musl aarch64 (sortie
   définie seulement sur `x86_64-linux`, cf. `flake.nix`).
+- `nix build .#static-armv7` — binaire statique musl ARMv7 hard-float (sortie définie seulement sur `x86_64-linux`).
 - `cosmo/build.sh` — construire `dhtdns.com` hors Nix.
 - `cosmo/two-nodes.sh` — test de bout en bout à deux nœuds.
 - `nix flake update dhtdns` — (exécuter dans `/etc/nixos`) repinner l'input

@@ -90,6 +90,6 @@ static.stdenv.mkDerivation {
     description = "Peer-to-peer DNS service for Yggdrasil, with embedded LuaJIT, Monocypher, and libc";
     license = lib.licenses.mit;
     mainProgram = "dhtdns";
-    platforms = [ "x86_64-linux" "aarch64-linux" ];
+    platforms = [ "x86_64-linux" "aarch64-linux" "armv7l-linux" ];
   };
 }
