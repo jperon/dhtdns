@@ -20,8 +20,14 @@
             static-aarch64 = pkgs.callPackage ./static.nix {
               targetPkgs = pkgs.pkgsCross.aarch64-multiplatform;
             };
+            # Built with `zig cc` (musl for arm-linux-musleabihf), tuned for
+            # the OpenWrt ipq806x target (Krait: ARMv7-A, NEON, VFPv4). The
+            # GCC cross toolchain for armv7 is absent from the binary cache
+            # and would otherwise be rebuilt from source on every nixpkgs
+            # bump; zig ships the same musl and compiler-rt in the cache.
             static-armv7 = pkgs.callPackage ./static.nix {
-              targetPkgs = pkgs.pkgsCross.armv7l-hf-multiplatform;
+              zigTarget = "arm-linux-musleabihf";
+              zigCpu = "cortex_a15";
             };
             cosmo = pkgs.callPackage ./cosmo.nix { cosmoccToolchain = cosmocc; };
             cosmo-aarch64 = pkgs.callPackage ./cosmo.nix {
