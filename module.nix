@@ -55,7 +55,7 @@ in {
       description = ''
         Paquet dhtdns à utiliser. `pkgs.dhtdns-cosmo` (APE Cosmopolitan
         x86_64), `pkgs.dhtdns-static` (musl statique) et `pkgs.dhtdns`
-        (historique, LuaJIT + Monocypher dynamique) sont fournis par
+        (statique musl de l'hôte) sont fournis par
         l'overlay du flake dhtdns. `pkgs.dhtdns-cosmo` et
         `pkgs.dhtdns-static` retombent sur `pkgs.dhtdns` si l'overlay ne les
         expose pas.

@@ -88,17 +88,15 @@ Options principales :
 
 ### Hors NixOS
 
-Le paquet par défaut s'installe avec `nix build`. Il lance l'interpréteur
-LuaJIT et charge Monocypher et les modules Lua dynamiquement :
+Le paquet par défaut (`nix build`) est un binaire statique musl de
+l'architecture hôte : Lua 5.4 + dhtmod, sans dépendance dynamique.
 
 ```console
 $ nix build
 $ ./result/bin/dhtdns keygen
 ```
 
-Pour obtenir un exécutable autonome, `nix build .#static` produit un binaire
-statique x86_64-linux qui embarque LuaJIT, Monocypher, les modules Lua et les
-appels libc nécessaires :
+Sur x86_64-linux, `nix build .#static` produit le même binaire explicitement :
 
 ```console
 $ nix build .#static
@@ -250,9 +248,8 @@ Quelques précisions :
   `_http._tcp.y`.
 - `node.id` contient l'identifiant du nœud (40 caractères hexadécimaux). Le
   fichier est créé s'il est absent.
-- Le lanceur statique (`launcher.c`) n'accepte que des adresses d'écoute
-  **IPv6** : `dns.listen = "127.0.0.1"` y échoue avec « invalid IPv6
-  endpoint », écrire `::1`. Le backend Cosmo accepte l'IPv4.
+- Les adresses d'écoute littérales IPv4 (`dns.listen = "127.0.0.1"`) sont
+  acceptées : `dhtmod` les mappe sur un socket `AF_INET6`.
 
 ### Passerelle SOCKS5 UDP
 
@@ -364,7 +361,7 @@ Le démon :
 
 | Cible | Description |
 | --- | --- |
-| `.#static` | Binaire statique `x86_64-linux` : LuaJIT et Monocypher embarqués. |
+| `.#static` | Binaire statique `x86_64-linux` : Lua 5.4 + dhtmod embarqués. |
 | `.#static-aarch64` | Binaire statique musl aarch64, croisé depuis `x86_64-linux` (sortie définie seulement sur ce système). |
 | `.#cosmo` | APE x86-64 : un seul fichier exécutable sur Linux, macOS et Windows, Lua 5.4 et crypto embarquées. |
 | `.#cosmo-aarch64` | APE mono-architecture pour ARM64 (Apple Silicon, ARM64 Linux). |
@@ -391,8 +388,7 @@ l'exécuter.
 - `dhtdns.moon` : ligne de commande, publication périodique et boucle du démon.
 - `lib/config.moon` : lecture du fichier TOML et valeurs par défaut.
 - `lib/toml.moon` : analyseur TOML minimal.
-- `lib/crypto.moon` : BLAKE2b et XChaCha20-Poly1305, via Monocypher en FFI sous
-  LuaJIT ou via le module C embarqué dans les binaires APE.
+- `lib/crypto.moon` : BLAKE2b et XChaCha20-Poly1305, via le module C `dhtmod`.
 - `lib/wire.moon` : authentification, chiffrement et anti-rejeu des trames.
 - `lib/dht.moon` : table de routage et RPC Kademlia.
 - `lib/store.moon` : stockage local avec TTL et persistance atomique.

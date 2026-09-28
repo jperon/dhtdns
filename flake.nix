@@ -79,10 +79,10 @@
         in {
           default = pkgs.mkShell {
             packages = [ lua dhtmodLua ];
-            # Lua 5.4 has no `ffi`: `require "ffi"` fails and `lib/*.moon`
-            # loads the dhtmod backend. dhtmod.so must be on LUA_CPATH, and
-            # `bit` (absent from stock Lua 5.4) must resolve to cosmo/bit.lua, the
-            # same shim the Cosmo/static builds embed as module "bit".
+            # The suite runs on Lua 5.4 + dhtmod: dhtmod.so must be on
+            # LUA_CPATH, and `bit` (absent from stock Lua 5.4) must resolve to
+            # cosmo/bit.lua, the same shim the Cosmo/static builds embed as
+            # module "bit".
             shellHook = ''
               export LUA_PATH="$PWD/cosmo/?.lua;${lua}/share/lua/5.4/?.lua;${lua}/share/lua/5.4/?/init.lua;;"
               export LUA_CPATH="${dhtmodLua}/lib/lua/5.4/?.so;${lua}/lib/lua/5.4/?.so;;"
