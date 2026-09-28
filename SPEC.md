@@ -27,7 +27,7 @@ réseau Yggdrasil (zone `.y`).
   modifié avant de conclure.
 - Commentaires concis en français, uniquement là où ils apportent une
   information non évidente.
-- Bibliothèques disponibles : `ffi` (LuaJIT), `dkjson` (JSON), `lfs`.
+- Bibliothèques disponibles : `ffi` (LuaJIT), `lib/json.lua` (JSON), `lfs`.
   Pas de `luasocket`, pas de `copas`, pas de parseur TOML externe.
 - Tous les modules vivent sous `lib/` et sont chargés par `require "lib.xxx"`.
   Le point d'entrée `dhtdns.moon` ajuste `package.moonpath` avec le
@@ -186,7 +186,7 @@ session\seal(payload_table) -> frame_binary
 session\open(frame_binary) -> payload_table, nil   -- ou nil, "raison"
 ```
 
-Le payload JSON est produit/consommé par `dkjson`.
+Le payload JSON est produit/consommé par `lib/json.lua`.
 
 ## 7. Messages DHT (JSON interne)
 
@@ -355,7 +355,7 @@ transmis à `on_datagram(data, src_addr)`.
 `store = store.new(path)` ; `store\get(key) -> value|nil` (retire les entrées
 expirées) ; `store\put(key, value)` ; `store\delete(key)` ;
 `store\all() -> {key->value}` ; `store\save()` / `store\load()` (JSON via
-`dkjson`). Persistance atomique (écriture `.tmp` puis `rename`).
+`lib/json.lua`). Persistance atomique (écriture `.tmp` puis `rename`).
 
 ## 14. dht.moon — Kademlia
 
@@ -556,7 +556,7 @@ bout en bout.
 
 `default.nix` : dérivation appelable par `callPackage`, exposant
 `bin/dhtdns`. S'appuie sur `luajitPackages.moonscript` (fournit `moonj`),
-`dkjson`, `lfs` et `monocypher`. Le wrapper exporte
+`lib/json.lua` (embarqué dans le dépôt), `lfs` et `monocypher`. Le wrapper exporte
 `DHTDNS_LIBMONOCYPHER=${monocypher}/lib/libmonocypher.so` et un `LUA_PATH`
 couvrant les dépendances, puis exécute `moonj <src>/dhtdns.moon`.
 

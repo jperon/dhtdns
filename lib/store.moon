@@ -1,6 +1,5 @@
--- dkjson sous LuaJIT ; sous Cosmo, cosmo/json.lua embarqué sous le nom "json".
-json_ok, json = pcall require, "dkjson"
-json = require "json" unless json_ok
+-- Codec JSON du projet (lib/json.lua), commun à tous les builds.
+json = require "lib.json"
 fs = require "lib.fs"
 
 expired = (value, now) ->

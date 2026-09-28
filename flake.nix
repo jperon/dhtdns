@@ -50,7 +50,7 @@
       nixosModules.default = import ./module.nix;
       devShells = forEachSystem (pkgs: {
         default = pkgs.mkShell {
-          packages = [ pkgs.luajitPackages.moonscript pkgs.luajitPackages.dkjson pkgs.luajitPackages.luafilesystem pkgs.luajitPackages.busted ];
+          packages = [ pkgs.luajitPackages.moonscript pkgs.luajitPackages.luafilesystem pkgs.luajitPackages.busted ];
         };
       });
     };

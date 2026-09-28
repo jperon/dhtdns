@@ -3,7 +3,7 @@
 --
 -- Usage : lua cosmo/embed.lua OUTPUT.c OUTPUT.h LIST
 --   LIST : une ligne `nom_module=chemin` par module à embarquer. Le nom est
---   celui utilisé par `require` (ex. `lib.crypto`, `json`, `bit`, `dhtdns`).
+--   celui utilisé par `require` (ex. `lib.crypto`, `lib.json`, `bit`, `dhtdns`).
 --
 -- Si le chemin se termine par `.moon`, la source est d'abord précompilée en
 -- Lua via `moonc -p` (exécutable surchargeable par la variable d'environnement

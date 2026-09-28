@@ -11,7 +11,6 @@ let
   luajit = static.luajit;
   luajitBuild = pkgs.luajit;
   moonscript = pkgs.luajitPackages.moonscript;
-  dkjson = pkgs.luajitPackages.dkjson;
   # `static.monocypher` builds a shared library and fails to link; the
   # musl (non-"static") variant is the one that ships `lib/libmonocypher.a`.
   monocypher = targetPkgs.pkgsMusl.monocypher;
@@ -61,8 +60,8 @@ static.stdenv.mkDerivation {
     moonc -p lib/wire.moon > embedded/lib_wire.lua
     printf 'lib.wire=%s\n' embedded/lib_wire.lua >> embedded/modules.list
 
-    cp ${dkjson}/share/lua/5.1/dkjson.lua embedded/dkjson.lua
-    printf 'dkjson=%s\n' embedded/dkjson.lua >> embedded/modules.list
+    cp lib/json.lua embedded/lib_json.lua
+    printf 'lib.json=%s\n' embedded/lib_json.lua >> embedded/modules.list
 
     ${luajitBuild}/bin/luajit embed.lua embedded_sources.c embedded_sources.h embedded/modules.list
     ${cc} \
