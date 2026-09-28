@@ -46,6 +46,29 @@ common_prefix = (a, b) ->
     count += 1
   count
 
+-- Identifiant aléatoire tombant dans le bucket `index` de `self_id` : les
+-- `index` premiers chiffres hexa sont ceux de `self_id`, le suivant est tiré
+-- parmi les 15 valeurs DIFFÉRENTES de celle de `self_id` (c'est ce caractère
+-- qui définit le bucket), le reste est aléatoire. `common_prefix` du résultat
+-- vaut donc exactement `index`. `index` 40 est impossible (ce serait nous-mêmes)
+-- : d'où la borne à 39.
+random_id_in_bucket = (self_id, index) ->
+  assert valid_id(self_id), "identifiant invalide"
+  assert index >= 0 and index <= 39, "indice de bucket hors limites"
+  digits = "0123456789abcdef"
+  pick = ->
+    position = math.random 1, 16
+    digits\sub(position, position)
+  tail = {}
+  for _ = index + 2, 40
+    tail[#tail + 1] = pick!
+  own = self_id\sub(index + 1, index + 1)
+  other = nil
+  while not other
+    candidate = pick!
+    other = candidate if candidate ~= own
+  (self_id\sub(1, index)) .. other .. table.concat(tail)
+
 closest_contacts = (contacts, key_hex, count) ->
   target = key_hex\sub 1, 40
   ordered = {}
@@ -101,6 +124,10 @@ new = (opts) ->
     configured: {}
     pinned: {}
     probing: {}
+    -- Dernier rafraîchissement d'un bucket (indice -> os.time) et délai au-delà
+    -- duquel un bucket muet est resondé par `node\refresh`.
+    touched: {}
+    refresh_interval: opts.refresh_interval or 900
   for i = 0, 160
     node.buckets[i] = {}
 
@@ -132,6 +159,7 @@ new = (opts) ->
         if contact.id == id
           contact.failures = 0
           contact.last_seen = os.time!
+          node.touched[index] = os.time!
           return true
     false
 
@@ -147,6 +175,7 @@ new = (opts) ->
           contact.addr = addr
           contact.last_seen = os.time!
           contact.pinned = true if node.pinned[id]
+          node.touched[index] = os.time!
           return true
     -- Un id épinglé (pair de la configuration) entre toujours, même quand le
     -- bucket est plein : c'est lui qui évite la scission du groupe en deux
@@ -155,10 +184,12 @@ new = (opts) ->
     bucket = node.buckets[index]
     if #bucket < node.k or pinned
       table.insert bucket, { id: id, addr: addr, failures: 0, last_seen: os.time!, tx: nil, pinned: pinned }
+      node.touched[index] = os.time!
       return true
     for position, contact in ipairs bucket
       if contact.failures >= 3 and not contact.pinned
         bucket[position] = { id: id, addr: addr, failures: 0, last_seen: os.time!, tx: nil, pinned: pinned }
+        node.touched[index] = os.time!
         return true
     -- Bucket plein, aucun remplaçable : on ne se remplace pas encore au
     -- hasard. Un contact qui ne répond plus resterait sinon là jusqu'à ce
@@ -188,6 +219,7 @@ new = (opts) ->
               table.remove slot, position
             else
               slot[position] = { id: id, addr: addr, failures: 0, last_seen: os.time!, tx: nil }
+              node.touched[index] = os.time!
             return
     false
 
@@ -213,6 +245,33 @@ new = (opts) ->
     for key, value in pairs node.storage
       node.storage[key] = nil if value_expired value, now
     true
+
+  -- Rafraîchissement des buckets inactifs (Kademlia « bucket refresh ») : un
+  -- bucket sans trafic depuis `node.refresh_interval` est resondé par un
+  -- `node\lookup` sur un identifiant tiré au hasard dans sa plage, ce qui
+  -- découvre de nouveaux pairs de cette région de l'espace d'id. Seuls les
+  -- buckets 0 à 39 portent des contacts (40 = soi-même), et on ne rafraîchit
+  -- que jusqu'au premier bucket vide au-delà du plus profond : c'est le
+  -- frontier node qui essaie d'avancer le plus loin possible.
+  -- Accepté en `a:refresh(now)` comme en `node\refresh!` : l'appel en méthode
+  -- passe le nœud en premier argument.
+  node.refresh = (self, now) =>
+    now = now if type(now) == "number"
+    now = self if now == nil and type(self) == "number"
+    now = os.time! if now == nil
+    deepest = -1
+    for index = 0, 39
+      deepest = index if #node.buckets[index] > 0
+    return 0 if deepest < 0
+    launched = 0
+    for index = 0, math.min(deepest + 1, 39)
+      continue if (node.touched[index] or 0) + node.refresh_interval > now
+      -- `touched` est posé AVANT le lookup : un lookup qui ne trouve personne
+      -- ne doit pas être relancé au tick suivant.
+      node.touched[index] = now
+      node\lookup random_id_in_bucket(node.id, index), false, ->
+      launched += 1
+    launched
 
   -- Contacts persistables : on écarte ceux qui ont échoué trois fois.
   node.contacts = =>
@@ -511,4 +570,4 @@ bootstrap_addrs = (configured, saved) ->
     addrs[#addrs + 1] = addr
   addrs
 
-{ :new, :distance, :xor_closer, :closest_contacts, :common_prefix, :value_expired, :accept_value, :bootstrap_addrs }
+{ :new, :distance, :xor_closer, :closest_contacts, :common_prefix, :random_id_in_bucket, :value_expired, :accept_value, :bootstrap_addrs }

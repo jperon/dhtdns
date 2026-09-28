@@ -483,6 +483,58 @@ describe("dht", function()
     loop:stop()
   end)
 
+  it("tire un identifiant dans le bucket demandé", function()
+    local self = id("00")
+    for _, index in ipairs { 0, 1, 5, 39 } do
+      for _ = 1, 50 do
+        local r = dht.random_id_in_bucket(self, index)
+        assert.are.equal(40, #r)
+        assert.is_not_nil(r:match("^[0-9a-f]+$"))
+        assert.are.equal(index, dht.common_prefix(self, r))
+        assert.are.equal(self:sub(1, index), r:sub(1, index))
+      end
+    end
+  end)
+
+  it("rafraîchit les buckets inactifs et seulement eux", function()
+    local loop = transport.new_loop()
+    local session = wire.new_session(string.rep("r", 32))
+    local a = dht.new {
+      loop = loop, session = session, id = id("00"),
+      bind_ip = "::1", bind_port = 0, refresh_interval = 900,
+    }
+    -- `lookup` espion : aucun trafic réel, seul le compte des appels.
+    local calls = {}
+    a.lookup = function(_, key)
+      calls[#calls + 1] = key
+    end
+    -- Buckets 1 et 2 : `add_contact` marque `touched`.
+    assert.is_true(a:add_contact(id("01"), "[::1]:1"))
+    assert.is_true(a:add_contact(id("001"), "[::1]:2"))
+    assert.is_not_nil(a.touched[1])
+    assert.is_not_nil(a.touched[2])
+    -- `deepest` vaut 2 : on rafraîchit 0..3, donc les deux buckets non touchés.
+    assert.are.equal(2, a:refresh(os.time()))
+    assert.are.equal(2, #calls)
+    -- Les quatre sont désormais marqués : plus rien à relancer.
+    assert.are.equal(0, a:refresh(os.time()))
+    -- Un quart d'heure plus tard, tout est périmé.
+    assert.are.equal(4, a:refresh(os.time() + 1000))
+    for _, key in ipairs(calls) do
+      assert.is_not_nil(key:match("^[0-9a-f]+$"))
+    end
+    loop:stop()
+  end)
+
+  it("ne rafraîchit rien sans contact", function()
+    local loop = transport.new_loop()
+    local session = wire.new_session(string.rep("s", 32))
+    local a = dht.new { loop = loop, session = session, id = id("00"), bind_ip = "::1", bind_port = 0 }
+    a.lookup = function() error("lookup inattendu") end
+    assert.are.equal(0, a:refresh(os.time()))
+    loop:stop()
+  end)
+
   it("expose les contacts persistables", function()
     local loop = transport.new_loop()
     local session = wire.new_session(string.rep("p", 32))

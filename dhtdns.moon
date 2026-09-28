@@ -387,6 +387,7 @@ main = ->
   tick_count = 0
   tick = =>
     node\tick!
+    node\refresh!
     tick_count += 1
     if #bootstrap_addrs > 0 and node\stats!.contacts < node.k
       node\bootstrap bootstrap_addrs, -> publish node, store_obj, cfg, id, publish_state
