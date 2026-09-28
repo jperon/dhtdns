@@ -46,6 +46,29 @@ common_prefix = (a, b) ->
     count += 1
   count
 
+-- Identifiant aléatoire tombant dans le bucket `index` de `self_id` : les
+-- `index` premiers chiffres hexa sont ceux de `self_id`, le suivant est tiré
+-- parmi les 15 valeurs DIFFÉRENTES de celle de `self_id` (c'est ce caractère
+-- qui définit le bucket), le reste est aléatoire. `common_prefix` du résultat
+-- vaut donc exactement `index`. `index` 40 est impossible (ce serait nous-mêmes)
+-- : d'où la borne à 39.
+random_id_in_bucket = (self_id, index) ->
+  assert valid_id(self_id), "identifiant invalide"
+  assert index >= 0 and index <= 39, "indice de bucket hors limites"
+  digits = "0123456789abcdef"
+  pick = ->
+    position = math.random 1, 16
+    digits\sub(position, position)
+  tail = {}
+  for _ = index + 2, 40
+    tail[#tail + 1] = pick!
+  own = self_id\sub(index + 1, index + 1)
+  other = nil
+  while not other
+    candidate = pick!
+    other = candidate if candidate ~= own
+  (self_id\sub(1, index)) .. other .. table.concat(tail)
+
 closest_contacts = (contacts, key_hex, count) ->
   target = key_hex\sub 1, 40
   ordered = {}
@@ -98,14 +121,31 @@ new = (opts) ->
     transactions: {}
     next_tx: 0
     closed: false
+    configured: {}
+    pinned: {}
+    probing: {}
+    -- Dernier rafraîchissement d'un bucket (indice -> os.time) et délai au-delà
+    -- duquel un bucket muet est resondé par `node\refresh`.
+    touched: {}
+    refresh_interval: opts.refresh_interval or 900
   for i = 0, 160
     node.buckets[i] = {}
 
   node.log = (message) ->
     io.stderr\write "dht: " .. message .. "\n" if node.verbose
 
+  -- Adresses de la configuration : leur réponse de `ping` épingle le contact.
+  node.set_configured = (addrs) =>
+    for _, addr in ipairs(addrs or {})
+      node.configured[addr] = true if type(addr) == "string" and addr ~= ""
+    true
+
+  -- `node.buckets` est indexé de 0 à 160 (`ipairs` commencerait à 1 et
+  -- sauterait le bucket 0, soit la majorité des pairs) : on parcourt donc
+  -- explicitement les 161 index.
   node.note_failure = (id) =>
-    for _, bucket in ipairs node.buckets
+    for index = 0, 160
+      bucket = node.buckets[index]
       for _, contact in ipairs bucket
         if contact.id == id or contact.addr == id
           contact.failures += 1
@@ -113,11 +153,13 @@ new = (opts) ->
     false
 
   node.note_success = (id) =>
-    for _, bucket in ipairs node.buckets
+    for index = 0, 160
+      bucket = node.buckets[index]
       for _, contact in ipairs bucket
         if contact.id == id
           contact.failures = 0
           contact.last_seen = os.time!
+          node.touched[index] = os.time!
           return true
     false
 
@@ -126,26 +168,68 @@ new = (opts) ->
     if id == node.id
       return false
     index = common_prefix node.id, id
-    for _, bucket in ipairs node.buckets
+    for slot = 0, 160
+      bucket = node.buckets[slot]
       for position, contact in ipairs bucket
         if contact.id == id
           contact.addr = addr
           contact.last_seen = os.time!
+          contact.pinned = true if node.pinned[id]
+          node.touched[index] = os.time!
           return true
+    -- Un id épinglé (pair de la configuration) entre toujours, même quand le
+    -- bucket est plein : c'est lui qui évite la scission du groupe en deux
+    -- DHT disjoints. Le bucket peut alors dépasser `node.k`.
+    pinned = node.pinned[id] == true
     bucket = node.buckets[index]
-    if #bucket < node.k
-      table.insert bucket, { id: id, addr: addr, failures: 0, last_seen: os.time!, tx: nil }
+    if #bucket < node.k or pinned
+      table.insert bucket, { id: id, addr: addr, failures: 0, last_seen: os.time!, tx: nil, pinned: pinned }
+      node.touched[index] = os.time!
       return true
     for position, contact in ipairs bucket
-      if contact.failures >= 3
-        bucket[position] = { id: id, addr: addr, failures: 0, last_seen: os.time!, tx: nil }
+      if contact.failures >= 3 and not contact.pinned
+        bucket[position] = { id: id, addr: addr, failures: 0, last_seen: os.time!, tx: nil, pinned: pinned }
+        node.touched[index] = os.time!
         return true
+    -- Bucket plein, aucun remplaçable : on ne se remplace pas encore au
+    -- hasard. Un contact qui ne répond plus resterait sinon là jusqu'à ce
+    -- qu'on lui écrive. On sonde donc le plus ancien (Kademlia « ping before
+    -- evict ») et, s'il est muet, on prend sa place pour le nouveau venu.
+    return false if node.probing[index]
+    oldest = nil
+    for _, contact in ipairs bucket
+      continue if contact.pinned
+      if not oldest or contact.last_seen < oldest.last_seen
+        oldest = contact
+    -- Tous les contacts du bucket sont épinglés : on ne sonde personne.
+    return false unless oldest
+    node.probing[index] = true
+    node\ping oldest.addr, (response) ->
+      node.probing[index] = nil
+      -- Réponse : `note_success` a rafraîchi `last_seen` de `oldest` (via
+      -- `finish_transaction`), le nouveau venu est abandonné.
+      unless response
+        slot = node.buckets[index]
+        for position, contact in ipairs slot
+          if contact == oldest
+            known = false
+            for _, other in ipairs slot
+              known = true if other ~= contact and other.id == id
+            if known
+              table.remove slot, position
+            else
+              slot[position] = { id: id, addr: addr, failures: 0, last_seen: os.time!, tx: nil }
+              node.touched[index] = os.time!
+            return
     false
 
   node.closest = (key_hex, count) =>
+    -- Les contacts en échec sont écartés, épinglés ou non : un pair épinglé
+    -- mort resterait sinon interrogé à chaque lookup.
     contacts = {}
     for _, bucket in pairs node.buckets
       for _, contact in ipairs bucket
+        continue if contact.failures >= 3
         contacts[#contacts + 1] = contact
     closest_contacts contacts, key_hex, count
 
@@ -153,12 +237,47 @@ new = (opts) ->
     for index, bucket in pairs node.buckets
       kept = {}
       for _, contact in ipairs bucket
-        table.insert kept, contact if contact.failures < 3
+        -- Un contact épinglé n'est jamais retiré, même mort : le tick le
+        -- garderait utile pour éviter la scission du groupe.
+        table.insert kept, contact if contact.failures < 3 or contact.pinned
       node.buckets[index] = kept
     now = os.time!
     for key, value in pairs node.storage
       node.storage[key] = nil if value_expired value, now
     true
+
+  -- Rafraîchissement des buckets inactifs (Kademlia « bucket refresh ») : un
+  -- bucket sans trafic depuis `node.refresh_interval` est resondé par un
+  -- `node\lookup` sur un identifiant tiré au hasard dans sa plage, ce qui
+  -- découvre de nouveaux pairs de cette région de l'espace d'id. Seuls les
+  -- buckets 0 à 39 portent des contacts (40 = soi-même), et on ne rafraîchit
+  -- que jusqu'au premier bucket vide au-delà du plus profond, pour étendre la
+  -- connaissance au-delà du bucket le plus profond.
+  node.refresh = (now) =>
+    now = os.time! unless type(now) == "number"
+    deepest = -1
+    for index = 0, 39
+      deepest = index if #node.buckets[index] > 0
+    return 0 if deepest < 0
+    launched = 0
+    for index = 0, math.min(deepest + 1, 39)
+      continue if (node.touched[index] or 0) + node.refresh_interval > now
+      -- `touched` est posé AVANT le lookup : un lookup qui ne trouve personne
+      -- ne doit pas être relancé au tick suivant.
+      node.touched[index] = now
+      node\lookup random_id_in_bucket(node.id, index), false, ->
+      launched += 1
+    launched
+
+  -- Contacts persistables : on écarte ceux qui ont échoué trois fois.
+  node.contacts = =>
+    contacts = {}
+    for index = 0, 160
+      bucket = node.buckets[index]
+      for _, contact in ipairs bucket
+        continue if contact.failures >= 3
+        contacts[#contacts + 1] = { id: contact.id, addr: contact.addr }
+    contacts
 
   node.stats = =>
     count = 0
@@ -380,13 +499,29 @@ new = (opts) ->
         node.loop\cancel_timer watchdog if watchdog
         cb remaining
     for _, addr in ipairs peers
-      node\ping addr, (err) ->
-        if err
+      -- Le callback d'une requête reçoit (response, err) : le `find_node`
+      -- part donc sur SUCCÈS du ping, et c'est l'échec qui ne fait que
+      -- décrémenter. L'inverse n'atteignait que les pairs muets.
+      node\ping addr, (response, err) ->
+        if err or not response
           remaining -= 1
-        else
-          node\find_node addr, node.id, ->
-            remaining -= 1
-        finish! if remaining == 0
+          finish! if remaining == 0
+          return
+        -- Adresse de la configuration : on épingle l'id appris dans la
+        -- réponse (la forme texte peut différer de celle de `src`).
+        if node.configured[addr] and valid_id response.id
+          node.pinned[response.id] = true
+          -- `on_datagram` a pu appeler `add_contact` AVANT l'épinglage, sur un
+          -- bucket déjà plein : le pair configuré n'était alors pas entré.
+          -- On repasse donc par `add_contact`, qui pose `pinned` sur un
+          -- doublon et insère toujours un id épinglé.
+          node\add_contact response.id, addr
+        node\find_node addr, node.id, (nodes_response) ->
+          if nodes_response
+            for _, entry in ipairs(nodes_response.nodes or {})
+              node\add_contact entry.id, entry.addr
+          remaining -= 1
+          finish! if remaining == 0
     watchdog = node.loop\add_timer 5, -> finish!
 
   node.loop = opts.loop
@@ -411,4 +546,24 @@ new = (opts) ->
   node.addr = node.handle\local_addr()
   node
 
-{ :new, :distance, :xor_closer, :closest_contacts, :common_prefix, :value_expired, :accept_value }
+-- Adresses à contacter au bootstrap : toutes les adresses de la config, dans
+-- l'ordre et jamais retirées, puis les contacts appris et relus de peers.json
+-- qui n'y figurent pas déjà. `saved` peut être nil.
+bootstrap_addrs = (configured, saved) ->
+  addrs = {}
+  seen = {}
+  for _, addr in ipairs(configured or {})
+    continue unless type(addr) == "string" and addr ~= ""
+    continue if seen[addr]
+    seen[addr] = true
+    addrs[#addrs + 1] = addr
+  for _, contact in ipairs(saved or {})
+    continue unless type(contact) == "table"
+    addr = contact.addr
+    continue unless type(addr) == "string" and addr ~= ""
+    continue if seen[addr]
+    seen[addr] = true
+    addrs[#addrs + 1] = addr
+  addrs
+
+{ :new, :distance, :xor_closer, :closest_contacts, :common_prefix, :random_id_in_bucket, :value_expired, :accept_value, :bootstrap_addrs }

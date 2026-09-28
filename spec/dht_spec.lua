@@ -265,4 +265,304 @@ describe("dht", function()
     loop:run()
     assert.are.equal("timeout", result)
   end)
+
+  it("parcourt aussi le bucket 0", function()
+    -- `node.buckets` est indexé de 0 à 160 : un parcours par `ipairs`
+    -- sauterait le bucket 0, soit la majorité des pairs (common_prefix = 0).
+    local loop = transport.new_loop()
+    local session = wire.new_session(string.rep("b", 32))
+    local node = dht.new { loop = loop, session = session, id = id("00"), bind_ip = "::1", bind_port = 0 }
+    local far = id("10")
+    assert.is_true(node:add_contact(far, "a"))
+    assert.are.equal(1, node:stats().contacts)
+    assert.is_true(node:add_contact(far, "b"))
+    assert.are.equal(1, node:stats().contacts)
+    assert.is_true(node:note_failure(far))
+    assert.are.equal(1, node:stats().contacts)
+    assert.is_true(node:note_success(far))
+    local contacts = node:contacts()
+    assert.are.equal(1, #contacts)
+    assert.are.equal(far, contacts[1].id)
+    loop:stop()
+  end)
+
+  it("épingle un pair de la configuration et le protège", function()
+    local loop = transport.new_loop()
+    local session = wire.new_session(string.rep("e", 32))
+    local node = dht.new { loop = loop, session = session, id = id("00"), bind_ip = "::1", bind_port = 0, k = 2 }
+    local pinned_id = id("05")
+    local first = id("01")
+    local second = id("02")
+    assert.is_true(node:add_contact(first, "first"))
+    assert.is_true(node:add_contact(second, "second"))
+    -- Bucket plein, aucun remplaçable : le plus ancien (`first`, adresse
+    -- injoignable) est sondé et, muet, remplacé sur-le-champ par le nouveau
+    -- venu — d'où 2 contacts, et non 3.
+    -- Le nouveau venu n'est pas inséré de façon synchrone : il attend la
+    -- réponse de la sonde, et n'est abandonné que si l'ancien répond.
+    assert.is_false(node:add_contact(pinned_id, "pinned"))
+    loop:add_timer(5, function() loop:stop() end)
+    loop:run()
+    assert.are.equal(2, node:stats().contacts)
+    local replaced = false
+    for _, contact in ipairs(node.buckets[1]) do
+      if contact.id == pinned_id then replaced = true end
+    end
+    assert.is_true(replaced)
+    -- Épinglé : reste en place malgré le bucket plein.
+    node.pinned[pinned_id] = true
+    assert.is_true(node:add_contact(pinned_id, "pinned"))
+    assert.are.equal(2, node:stats().contacts)
+    local live = 0
+    for _, contact in ipairs(node:closest(id("00"), 8)) do
+      if contact.id == pinned_id then live = live + 1 end
+    end
+    assert.are.equal(1, live)
+    -- Jamais remplacé dans un bucket plein, même avec 3 échecs.
+    for _, bucket in pairs(node.buckets) do
+      for _, contact in ipairs(bucket) do
+        contact.failures = 3
+      end
+    end
+    node.pinned[id("06")] = true
+    assert.is_true(node:add_contact(pinned_id, "pinned2"))
+    for _, bucket in pairs(node.buckets) do
+      for _, contact in ipairs(bucket) do
+        if contact.id == pinned_id then
+          assert.are.equal("pinned2", contact.addr)
+          assert.is_true(contact.pinned)
+        end
+      end
+    end
+    -- Survit au tick, mais n'est pas interrogé par `closest` une fois mort.
+    node:tick()
+    local found = false
+    for _, bucket in pairs(node.buckets) do
+      for _, contact in ipairs(bucket) do
+        if contact.id == pinned_id then found = true end
+      end
+    end
+    assert.is_true(found)
+    assert.are.equal(0, #node:closest(id("00"), 8))
+    -- Un `note_success` ressuscite l'épinglé revenu.
+    assert.is_true(node:note_success(pinned_id))
+    assert.are.equal(1, #node:closest(id("00"), 8))
+    loop:stop()
+  end)
+
+  it("épingle et découvre les pairs via un bootstrap réel", function()
+    local loop = transport.new_loop()
+    local session = wire.new_session(string.rep("r", 32))
+    local a = dht.new { loop = loop, session = session, id = id("a0"), bind_ip = "::1", bind_port = 0 }
+    local b = dht.new { loop = loop, session = session, id = id("b0"), bind_ip = "::1", bind_port = 0 }
+    local c = dht.new { loop = loop, session = session, id = id("c0"), bind_ip = "::1", bind_port = 0 }
+    assert.is_true(b:add_contact(c.id, c.addr))
+    a:set_configured({ b.addr })
+    a:bootstrap({ b.addr }, function() loop:stop() end)
+    loop:add_timer(5, function() loop:stop() end)
+    loop:run()
+    assert.is_true(a.pinned[b.id])
+    local knows_c = false
+    for _, contact in ipairs(a:contacts()) do
+      if contact.id == c.id then knows_c = true end
+    end
+    assert.is_true(knows_c)
+  end)
+
+  it("épingle le pair configuré même si son bucket est déjà plein", function()
+    -- `on_datagram` appelle `add_contact` avant le callback du ping, donc
+    -- avant l'épinglage : sur un bucket déjà plein (k = 1), le pair
+    -- configuré n'était pas entré du tout. Le bootstrap doit le réinsérer.
+    local loop = transport.new_loop()
+    local session = wire.new_session(string.rep("f", 32))
+    local a = dht.new { loop = loop, session = session, id = id("a0"), bind_ip = "::1", bind_port = 0, k = 1 }
+    local b = dht.new { loop = loop, session = session, id = id("b0"), bind_ip = "::1", bind_port = 0 }
+    -- a0 et b0 diffèrent au premier chiffre : même bucket 0.
+    assert.are.equal(0, dht.common_prefix(a.id, b.id))
+    assert.is_true(a:add_contact(id("c0"), "[::1]:9"))
+    assert.are.equal(1, a:stats().contacts)
+    a:set_configured({ b.addr })
+    -- On observe la table de A juste après le callback du ping émis par
+    -- `bootstrap`, c'est-à-dire à l'instant du marquage : la réponse au
+    -- `find_node` qui suit ré-insère B et masquerait sinon le défaut.
+    local snapshot, was_pinned
+    local inner_ping = a.ping
+    a.ping = function(self, addr, cb)
+      return inner_ping(self, addr, function(response, err)
+        cb(response, err)
+        if not snapshot then
+          snapshot = {}
+          for _, bucket in pairs(self.buckets) do
+            for _, contact in ipairs(bucket) do
+              if contact.id == b.id then
+                snapshot[1] = contact
+                was_pinned = contact.pinned == true
+              end
+            end
+          end
+        end
+      end)
+    end
+    a:bootstrap({ b.addr }, function() loop:stop() end)
+    loop:add_timer(5, function() loop:stop() end)
+    loop:run()
+    a.ping = inner_ping
+    assert.is_true(a.pinned[b.id])
+    assert.is_not_nil(snapshot)
+    assert.is_true(was_pinned)
+    local entry
+    for _, contact in ipairs(a:contacts()) do
+      if contact.id == b.id then entry = contact end
+    end
+    assert.is_not_nil(entry)
+    local pinned = false
+    for _, bucket in pairs(a.buckets) do
+      for _, contact in ipairs(bucket) do
+        if contact.id == b.id then pinned = contact.pinned == true end
+      end
+    end
+    assert.is_true(pinned)
+  end)
+
+  it("sonde le plus ancien contact avant d'écarter un nouveau venu", function()
+    -- Bucket 1 (premier chiffre hexa commun entre `00`, `01` et `02`), k = 1.
+    local loop = transport.new_loop()
+    local session = wire.new_session(string.rep("q", 32))
+    local a = dht.new { loop = loop, session = session, id = id("00"), bind_ip = "::1", bind_port = 0, k = 1 }
+    assert.are.equal(1, dht.common_prefix(a.id, id("01")))
+    assert.are.equal(1, dht.common_prefix(a.id, id("02")))
+    local dead = id("01")
+    local fresh = id("02")
+    assert.is_true(a:add_contact(dead, "[::1]:1"))
+    assert.is_false(a:add_contact(fresh, "x"))
+    assert.is_true(a.probing[1])
+    -- Le ping fait 2 tentatives à 2 s : ~4 s avant l'échec.
+    loop:add_timer(5, function() loop:stop() end)
+    loop:run()
+    local ids = {}
+    for _, contact in ipairs(a.buckets[1]) do ids[contact.id] = true end
+    assert.is_true(ids[fresh])
+    assert.is_nil(ids[dead])
+    assert.are.same({}, a.probing)
+    assert.are.equal(1, a:stats().contacts)
+  end)
+
+  it("conserve un contact vivant qui répond à la sonde", function()
+    local loop = transport.new_loop()
+    local session = wire.new_session(string.rep("q", 32))
+    -- a0, b0 et c0 partagent le premier chiffre hexa : même bucket 0.
+    local a = dht.new { loop = loop, session = session, id = id("a0"), bind_ip = "::1", bind_port = 0, k = 1 }
+    local b = dht.new { loop = loop, session = session, id = id("b0"), bind_ip = "::1", bind_port = 0 }
+    local newcomer = id("c0")
+    assert.are.equal(0, dht.common_prefix(a.id, b.id))
+    assert.are.equal(0, dht.common_prefix(a.id, newcomer))
+    assert.is_true(a:add_contact(b.id, b.addr))
+    assert.is_false(a:add_contact(newcomer, "inconnu"))
+    assert.is_true(a.probing[0])
+    loop:add_timer(2, function() loop:stop() end)
+    loop:run()
+    local ids = {}
+    for _, contact in ipairs(a.buckets[0]) do ids[contact.id] = true end
+    assert.is_true(ids[b.id])
+    assert.is_nil(ids[newcomer])
+    assert.are.same({}, a.probing)
+    assert.are.equal(1, a:stats().contacts)
+  end)
+
+  it("ne sonde jamais un contact épinglé", function()
+    local loop = transport.new_loop()
+    local session = wire.new_session(string.rep("q", 32))
+    local a = dht.new { loop = loop, session = session, id = id("00"), bind_ip = "::1", bind_port = 0, k = 1 }
+    local pinned = id("01")
+    a.pinned[pinned] = true
+    assert.is_true(a:add_contact(pinned, "[::1]:1"))
+    assert.is_false(a:add_contact(id("02"), "x"))
+    assert.are.same({}, a.probing)
+    assert.are.same({}, a.transactions)
+    assert.are.equal(1, a:stats().contacts)
+    loop:stop()
+  end)
+
+  it("tire un identifiant dans le bucket demandé", function()
+    local self = id("00")
+    for _, index in ipairs { 0, 1, 5, 39 } do
+      for _ = 1, 50 do
+        local r = dht.random_id_in_bucket(self, index)
+        assert.are.equal(40, #r)
+        assert.is_not_nil(r:match("^[0-9a-f]+$"))
+        assert.are.equal(index, dht.common_prefix(self, r))
+        assert.are.equal(self:sub(1, index), r:sub(1, index))
+      end
+    end
+  end)
+
+  it("rafraîchit les buckets inactifs et seulement eux", function()
+    local loop = transport.new_loop()
+    local session = wire.new_session(string.rep("r", 32))
+    local a = dht.new {
+      loop = loop, session = session, id = id("00"),
+      bind_ip = "::1", bind_port = 0, refresh_interval = 900,
+    }
+    -- `lookup` espion : aucun trafic réel, seul le compte des appels.
+    local calls = {}
+    a.lookup = function(_, key)
+      calls[#calls + 1] = key
+    end
+    -- Buckets 1 et 2 : `add_contact` marque `touched`.
+    assert.is_true(a:add_contact(id("01"), "[::1]:1"))
+    assert.is_true(a:add_contact(id("001"), "[::1]:2"))
+    assert.is_not_nil(a.touched[1])
+    assert.is_not_nil(a.touched[2])
+    -- `deepest` vaut 2 : on rafraîchit 0..3, donc les deux buckets non touchés.
+    assert.are.equal(2, a:refresh(os.time()))
+    assert.are.equal(2, #calls)
+    -- Les quatre sont désormais marqués : plus rien à relancer.
+    assert.are.equal(0, a:refresh(os.time()))
+    -- Un quart d'heure plus tard, tout est périmé.
+    assert.are.equal(4, a:refresh(os.time() + 1000))
+    for _, key in ipairs(calls) do
+      assert.is_not_nil(key:match("^[0-9a-f]+$"))
+    end
+    loop:stop()
+  end)
+
+  it("ne rafraîchit rien sans contact", function()
+    local loop = transport.new_loop()
+    local session = wire.new_session(string.rep("s", 32))
+    local a = dht.new { loop = loop, session = session, id = id("00"), bind_ip = "::1", bind_port = 0 }
+    a.lookup = function() error("lookup inattendu") end
+    assert.are.equal(0, a:refresh(os.time()))
+    loop:stop()
+  end)
+
+  it("expose les contacts persistables", function()
+    local loop = transport.new_loop()
+    local session = wire.new_session(string.rep("p", 32))
+    local node = dht.new { loop = loop, session = session, id = id("00"), bind_ip = "::1", bind_port = 0 }
+    local first = id("01")
+    local second = id("02")
+    assert.is_true(node:add_contact(first, "first"))
+    assert.is_true(node:add_contact(second, "second"))
+    assert.are.equal(2, #node:contacts())
+    for _, bucket in pairs(node.buckets) do
+      for _, contact in ipairs(bucket) do
+        if contact.id == first then contact.failures = 3 end
+      end
+    end
+    local contacts = node:contacts()
+    assert.are.equal(1, #contacts)
+    assert.are.equal(second, contacts[1].id)
+    assert.are.equal("second", contacts[1].addr)
+  end)
+
+  it("combine adresses de config et contacts relus", function()
+    local configured = { "[::1]:1", "[::2]:2" }
+    local saved = {
+      { id = id("01"), addr = "[::2]:2" },
+      { id = id("02"), addr = "[::3]:3" },
+    }
+    assert.are.same({ "[::1]:1", "[::2]:2", "[::3]:3" }, dht.bootstrap_addrs(configured, saved))
+    assert.are.same(configured, dht.bootstrap_addrs(configured, nil))
+    assert.are.same({ "[::9]:9" }, dht.bootstrap_addrs({}, { { id = id("03"), addr = "[::9]:9" } }))
+  end)
 end)

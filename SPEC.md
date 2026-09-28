@@ -358,9 +358,20 @@ expirées) ; `store\put(key, value)` ; `store\delete(key)` ;
 
 ## 14. dht.moon — Kademlia
 
-- Table de routage : k-buckets par distance XOR sur 160 bits, `k = 8`,
-  `alpha = 3`. Entrée `{id, addr, last_seen, failures}` ; un nœud qui échoue
-  `failures >= 3` fois est retiré.
+- Table de routage : k-buckets indexés de 0 à 160, `k = 8`, `alpha = 3`. Un
+  contact va dans le bucket `common_prefix(node.id, id)`, qui compte les
+  chiffres HEXA communs en tête (0 à 40) et non des bits sur 160 : seuls les
+  buckets 0 à 39 portent donc des contacts. Entrée
+  `{id, addr, last_seen, failures, pinned}` ; un contact à `failures >= 3` est
+  retiré par `tick`, sauf s'il est épinglé.
+- Bucket plein : avant d'accepter un nouveau venu, on sonde le plus ancien
+  contact non épinglé (`ping`, `probing[index]` pendant la sonde) ; seule une
+  absence de réponse ouvre la place, sinon le nouveau venu est abandonné.
+- Pairs de la configuration : `set_configured` marque leurs adresses, le `pong`
+  apprend leur id et `pinned[id] = true`. Un id épinglé entre toujours, même
+  dans un bucket plein, et n'est jamais retiré par `tick` — c'est ce qui évite
+  que le groupe se scinde en deux DHT disjoints. Le tick recontacte les SEULS
+  pairs configurés un tick sur cinq, pour les re-épingler.
 - RPC asynchrones : `ping(addr)`, `find_node(addr, target)`,
   `find_value(addr, key)`, `store(addr, key, value)` avec transaction id et
   timeout (2 s, 2 essais). API à callbacks.
@@ -368,10 +379,17 @@ expirées) ; `store\put(key, value)` ; `store\delete(key)` ;
   puis `store` aux k plus proches.
 - `dht\get(key, cb)` : `find_value` itératif, renvoie la première valeur
   valide trouvée, sinon `nil`.
-- `dht\bootstrap()` : ping des peers configurés puis `find_node` sur son
-  propre id.
-- Entretien périodique : refresh des buckets (60 s), republication des
-  valeurs locales (ttl/2), expiration.
+- `dht\bootstrap(peers, cb)` : `ping` de chaque pair, puis, pour ceux qui
+  répondent, `find_node` sur son propre id.
+- Entretien périodique (tick de 60 s) : purge des contacts en échec et
+  expiration du store, `refresh` des buckets muets depuis
+  `refresh_interval` (900 s) par `lookup` d'un id aléatoire de ce bucket
+  (`random_id_in_bucket`), republication des valeurs locales (ttl/2),
+  rebootstrap large (configuration + `peers.json`) si la table compte moins de
+  `k` contacts.
+- Persistance : `lib/peers.moon` écrit la table de routage dans
+  `state_dir/peers.json` toutes les 30 s ; une liste vide n'écrase pas une
+  bonne liste.
 - Toute réponse doit être authentifiée (déjà garanti par la trame) et
   provenir de l'adresse du nœud interrogé (transaction id associé).
 
