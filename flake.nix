@@ -7,9 +7,24 @@
     let
       systems = [ "x86_64-linux" "aarch64-linux" "armv7l-linux" ];
       forEachSystem = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
+
+      # `zig cc -target` triple for the static musl build matching each host
+      # architecture. `.#default` is that static binary; the x86_64-linux
+      # flavour is also exposed as `.#static` below.
+      staticArgsFor = system:
+        if system == "x86_64-linux" then { zigTarget = "x86_64-linux-musl"; }
+        else if system == "aarch64-linux" then { zigTarget = "aarch64-linux-musl"; }
+        else if system == "armv7l-linux" then {
+          zigTarget = "arm-linux-musleabihf";
+          zigCpu = "cortex_a15";
+        }
+        else { };
     in {
       packages = forEachSystem (pkgs: {
-        default = pkgs.callPackage ./default.nix { };
+        # dhtdns is unified on Lua 5.4 + dhtmod: the default package is the
+        # static musl binary for the host architecture.
+        default = pkgs.callPackage ./static.nix
+          (staticArgsFor pkgs.stdenv.hostPlatform.system);
         dhtmod-lua = pkgs.callPackage ./dhtmod-lua.nix { };
       } // pkgs.lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "x86_64-linux")
         (let
@@ -66,7 +81,7 @@
             packages = [ lua dhtmodLua ];
             # Lua 5.4 has no `ffi`: `require "ffi"` fails and `lib/*.moon`
             # loads the dhtmod backend. dhtmod.so must be on LUA_CPATH, and
-            # `bit` (native under LuaJIT) must resolve to cosmo/bit.lua, the
+            # `bit` (absent from stock Lua 5.4) must resolve to cosmo/bit.lua, the
             # same shim the Cosmo/static builds embed as module "bit".
             shellHook = ''
               export LUA_PATH="$PWD/cosmo/?.lua;${lua}/share/lua/5.4/?.lua;${lua}/share/lua/5.4/?/init.lua;;"
