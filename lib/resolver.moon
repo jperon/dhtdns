@@ -7,7 +7,9 @@ u16 = (n) -> string.char math.floor(n / 256) % 256, n % 256
 new = (opts) ->
   zone = opts.zone or "y"
   ttl = opts.ttl or 300
-  zone_pattern = "%." .. zone .. "$"
+  -- `-` est un quantiseur paresseux en motif Lua : une zone comme `ma-zone`
+  -- doit être échappée, sinon `%.ma-zone$` ne correspond jamais.
+  zone_pattern = "%." .. (zone\gsub("%-", "%%-")) .. "$"
   r = {}
   r.zone = zone
   cache = (key, value) -> opts.store.put(key, value) if opts.store and value
@@ -156,4 +158,28 @@ new = (opts) ->
     return dns.build_response(query, found, 0), 0
   r
 
-{ :new }
+-- Aiguilleur multi-zones : un nœud peut servir plusieurs groupes, chacun avec
+-- son résolveur et sa zone locale. La requête est routée vers le premier
+-- résolveur dont la zone contient le nom demandé ; à défaut (nom hors zone,
+-- requête illisible) le premier résolveur répond REFUSED, comme aujourd'hui.
+-- La comparaison se fait par `sub` et longueur, jamais par motif : une zone
+-- peut contenir `-`, caractère spécial des motifs Lua.
+new_multi = (resolvers) ->
+  choose = (data) ->
+    query, err = dns.parse_query data
+    return resolvers[1] if err or not query or not query.questions[1]
+    name = query.questions[1].name
+    -- Comparaison par suffixe entier (`name` finit par `"." .. zone`), pas par
+    -- motif : le point final impose que la zone commence à un début de label,
+    -- donc `a.phone` n'est pas dans la zone `one`.
+    for r in *resolvers
+      zone = r.zone
+      return r if name == zone or name == "." .. zone or name\sub(-#zone - 1) == "." .. zone
+    resolvers[1]
+  m = {}
+  m.handle_async = (data, cb) => (choose data)\handle_async data, cb
+  m.handle = (data) => (choose data)\handle data
+  m.resolvers = resolvers
+  m
+
+{ :new, :new_multi }
