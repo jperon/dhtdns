@@ -509,6 +509,44 @@ txt = { path = "/" }
 Vérifier la présence d'une PSK, la validité des adresses de peers,
 l'unicité des noms de services.
 
+### `[[groups]]` — plusieurs groupes
+
+Un nœud peut appartenir à plusieurs groupes. La forme `[[groups]]` décrit un
+groupe par entrée (`zone`, `psk` **ou** `psk_file`, `peers` facultatif) :
+
+```toml
+[[groups]]
+zone = "y"
+psk_file = "/var/lib/dhtdns/psk"
+peers = [ "[fd00::42]:5354" ]
+
+[[groups]]
+zone = "famille"
+psk_file = "/var/lib/dhtdns/psk-famille"
+```
+
+Règles, appliquées au chargement :
+
+- les deux formes sont **exclusives** : `[group]` (`psk`, `psk_file` ou
+  `peers`) et `[dns] zone` sont refusés en présence de `[[groups]]`. `[dns]`
+  reste valide sans `zone` (`listen`, `port`, `ttl`) ;
+- `zone` est requise et valide : des labels `[a-z0-9-]+` séparés par des points,
+  sans point initial ni final, en minuscules — `.y`, `y.`, `a..b` sont
+  refusés ;
+- une PSK est requise par groupe : `psk` est prioritaire sur `psk_file`, dont le
+  fichier doit s'ouvrir ; dans tous les cas c'est une PSK hexadécimale de
+  32 octets ;
+- chaque adresse de `peers` est validée comme pour `[group] peers` ;
+- `[[groups]]` ne peut pas être vide ;
+- deux zones ne peuvent être ni identiques ni se chevaucher (`a.y` et `y` : le
+  routage DNS serait ambigu) ;
+- deux groupes ne peuvent pas partager la même PSK.
+
+Le résultat ajoute `cfg.groups`, une entrée par groupe (`zone`, `psk`,
+`psk_file`, `peers`, `psk_bin`). `cfg.group`, `cfg.dns.zone`, `cfg.psk_bin` et
+`cfg.host_fqdn` décrivent toujours le premier groupe : un démon qui n'utilise
+que ces champs continue de fonctionner tel quel.
+
 `host.name` doit être un **label simple**, sans point : la clé DHT porte le
 nom relatif (§3), donc `"a.b"` serait ambigu — `a.b` dans la zone `x`, ou
 `a` sous `b.x`. Un `host.name` explicite contenant un point est refusé au
@@ -553,6 +591,11 @@ un nom d'imprimante, choisir un membre toujours allumé.
   - publie les valeurs de `records.build` et les republie périodiquement ;
   - démarre le serveur DNS (UDP + TCP) sur `[dns]` ;
   - `dht\bootstrap()` puis boucle.
+
+Avec plusieurs groupes (§16), le démon tient une DHT par groupe sur un socket
+partagé : une trame reçue est aiguillée par essai de chaque PSK (le format
+filaire est inchangé), le DNS aiguille la requête par zone, et l'état du groupe
+`i > 1` est écrit dans `state_dir/groups/<zone>/`.
 - `dhtdns.moon resolve NAME [TYPE] [--config FILE]` : résolution ponctuelle
   en ligne de commande (utile pour tester).
 - `dhtdns.moon keygen` : affiche une PSK hex de 32 octets.

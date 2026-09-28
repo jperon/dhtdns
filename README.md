@@ -41,6 +41,15 @@ Le flake fournit un module NixOS et un overlay qui publie chaque variante dans
           ifName = "tun0";
           peers = [ "[fd00::42]:5354" ];
           services = [ { name = "_http._tcp"; port = 8080; } ];
+          # Groupes supplémentaires : une zone et une PSK par groupe. Le
+          # groupe principal reste décrit par `zone` / `pskFile` / `peers`.
+          extraGroups = [
+            {
+              zone = "famille";
+              pskFile = "/var/lib/dhtdns/psk-famille";
+              peers = [ "[fd00::43]:5354" ];
+            }
+          ];
         };
       })
     ];
@@ -250,6 +259,32 @@ Quelques précisions :
   fichier est créé s'il est absent.
 - Les adresses d'écoute littérales IPv4 (`dns.listen = "127.0.0.1"`) sont
   acceptées : `dhtmod` les mappe sur un socket `AF_INET6`.
+
+### Plusieurs groupes
+
+Un nœud peut appartenir à plusieurs groupes : chaque groupe a sa propre zone et
+sa propre PSK, déclarés dans une entrée `[[groups]]` (une zone, un `psk` ou un
+`psk_file`, des `peers`). Cette forme remplace `[group]` et `[dns] zone`, qui
+sont exclusifs d'elle. Tous les groupes partagent le même port et le même
+service DNS local, qui sert alors **toutes** les zones : une requête pour
+`ma-machine.famille` comme pour `ma-machine.y`. L'état du premier groupe reste
+dans `state_dir` ; celui des suivants est dans `state_dir/groups/<zone>/`.
+
+```toml
+[[groups]]
+zone = "y"
+psk_file = "/var/lib/dhtdns/psk"
+peers = [ "[fd00::42]:5354" ]
+
+[[groups]]
+zone = "famille"
+psk_file = "/var/lib/dhtdns/psk-famille"
+peers = [ "[fd00::43]:5354" ]
+```
+
+Avec le module NixOS, le groupe principal reste décrit par `zone`, `pskFile` et
+`peers`, et les groupes supplémentaires par `extraGroups` ; la config générée
+prend alors la forme `[[groups]]`.
 
 ### Passerelle SOCKS5 UDP
 
