@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build dhtdns.com — a self-contained x86_64 Cosmopolitan APE
-# (Linux/macOS/Windows) that embeds Lua 5.4, the native dhtmod module and all
+# (Linux/macOS/Windows) that embeds Lua 5.5, the native dhtmod module and all
 # Lua/MoonScript sources. Standalone equivalent of cosmo.nix; also invoked by
 # it. No external crypto library: ChaCha20-Poly1305 lives in dhtmod.c.
 #

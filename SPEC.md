@@ -1,7 +1,7 @@
 # dhtdns — spécification
 
 Service DNS décentralisé pair-à-pair sur le réseau Yggdrasil, écrit en
-MoonScript, exécuté en Lua 5.4 avec le module C `dhtmod`. Une DHT (Kademlia)
+MoonScript, exécuté en Lua 5.5 avec le module C `dhtmod`. Une DHT (Kademlia)
 stocke les enregistrements
 publiés par les membres ; une PSK partagée authentifie et chiffre tous les
 échanges, réservant l'accès aux clients autorisés. Le service fournit
@@ -14,7 +14,7 @@ réseau Yggdrasil (zone `.y`).
 
 ## 1. Contraintes et conventions
 
-- Langage : **MoonScript** compilé par `moonc`, exécuté par **Lua 5.4** avec
+- Langage : **MoonScript** compilé par `moonc`, exécuté par **Lua 5.5** avec
   le module C `dhtmod` (défini par `cosmo/dhtmod.c`).
 - Aucun bloc délimité par `end` : MoonScript n'utilise que l'indentation.
   Ne jamais changer l'indentation d'une ligne sans qu'un `if`/`for`/`while`/
@@ -544,7 +544,7 @@ un nom d'imprimante, choisir un membre toujours allumé.
 ## 18. Tests
 
 Tests `busted` dans `spec/`, lançables via
-`nix develop -c busted spec` (Lua 5.4 + dhtmod). Couvrir au minimum :
+`nix develop -c busted spec` (Lua 5.5 + dhtmod). Couvrir au minimum :
 crypto (vecteurs RFC), toml (cas valides + erreurs), dns (parse/build),
 records (DNS-SD), wire (seal/open, rejet d'un tag altéré, anti-rejeu),
 store (TTL, persistance), dht (table de routage, fusion de sets). Un test
@@ -554,7 +554,7 @@ bout en bout.
 ## 19. Packaging Nix
 
 `static.nix` : dérivation appelable par `callPackage`, exposant `bin/dhtdns`.
-Construit un binaire statique musl (`zig cc -target <triplet>`) liant Lua 5.4
+Construit un binaire statique musl (`zig cc -target <triplet>`) liant Lua 5.5
 et `cosmo/dhtmod.c`, avec les modules précompilés listés dans `modules.list`.
 
 `module.nix` : module NixOS `services.dhtdns` :
@@ -591,7 +591,7 @@ Principe :
 - les `.moon` de `modules.list` sont **précompilés en `.lua`** à la
   construction (`moonc`), puis transformés en sources C embarquées par
   `cosmo/embed.lua` ;
-- `static.nix` assemble Lua 5.4 (depuis `cosmo/third_party/lua`) et
+- `static.nix` assemble Lua 5.5 (depuis `cosmo/third_party/lua`) et
   `cosmo/dhtmod.c` avec `zig cc -target <triplet>` ; le lanceur natif
   `cosmo/lua_dhtdns.c` expose `dhtdns.main()` ;
 - Le RNG utilise `getrandom(2)` : aucune dépendance externe.

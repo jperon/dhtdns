@@ -21,7 +21,7 @@
         else { };
     in {
       packages = forEachSystem (pkgs: {
-        # dhtdns is unified on Lua 5.4 + dhtmod: the default package is the
+        # dhtdns is unified on Lua 5.5 + dhtmod: the default package is the
         # static musl binary for the host architecture.
         default = pkgs.callPackage ./static.nix
           (staticArgsFor pkgs.stdenv.hostPlatform.system);
@@ -31,7 +31,7 @@
           cosmocc = pkgs.callPackage ./cosmocc.nix { };
         in {
           inherit cosmocc;
-          # Every static flavour links Lua 5.4 + dhtmod and is cross-built
+          # Every static flavour links Lua 5.5 + dhtmod and is cross-built
           # with `zig cc` (musl + compiler-rt from the binary cache), so no
           # GCC cross toolchain, `pkgsCross` or `pkgsStatic` is evaluated.
           static = pkgs.callPackage ./static.nix {

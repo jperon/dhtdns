@@ -1,7 +1,7 @@
 # Statically linked dhtdns for Linux, built with `zig cc`.
 #
 # Unlike the historical Monocypher `launcher.c` build, this links the
-# same Lua 5.4 + dhtmod launcher as the Cosmopolitan APE (`cosmo/lua_dhtdns.c`
+# same Lua 5.5 + dhtmod launcher as the Cosmopolitan APE (`cosmo/lua_dhtdns.c`
 # + `cosmo/dhtmod.c` + embedded Lua/MoonScript sources). Only the compiler,
 # its musl libc and compiler-rt come from `zig`; there is no GCC cross
 # toolchain, no `pkgsCross`/`pkgsStatic` and no Monocypher.
@@ -91,7 +91,7 @@ pkgs.stdenvNoCC.mkDerivation {
   '';
 
   meta = {
-    description = "Peer-to-peer DNS service for Yggdrasil, statically linked (Lua 5.4 + dhtmod)";
+    description = "Peer-to-peer DNS service for Yggdrasil, statically linked (Lua 5.5 + dhtmod)";
     license = lib.licenses.mit;
     mainProgram = "dhtdns";
     platforms = [ "x86_64-linux" "aarch64-linux" "armv7l-linux" ];

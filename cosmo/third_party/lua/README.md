@@ -11,8 +11,8 @@ Provenance of the C sources in this directory.
 
 ## What is vendored
 
-Only the `src/` `.c` and `.h` files needed to build `lua.a` are kept here,
-exactly as for the Lua 5.4.3 copy in `../lua`. Not vendored:
+Only the `src/` `.c` and `.h` files needed to build `lua.a` are kept here.
+Not vendored:
 
 - `src/lua.c`, `src/luac.c` are kept (they are part of the source set) but
   their `main()` objects (`lua.o`, `luac.o`) are **not** compiled: the
@@ -22,8 +22,7 @@ exactly as for the Lua 5.4.3 copy in `../lua`. Not vendored:
 - No binaries, no `doc/`, no `test/`, no `man/`.
 
 The compiled object set is the `CORE_O` + `LIB_O` lists of the upstream
-`src/Makefile`; it is identical between Lua 5.4 and Lua 5.5.
+`src/Makefile`.
 
-The copy under `../lua` (Lua 5.4.3) has no provenance file of its own, although
-`cosmo/build-lua.sh` and `cosmo.nix` both reference a `README.md`. This file
-documents 5.5.0 only.
+This is the only vendored Lua copy; `cosmo/build-lua.sh`, `cosmo.nix` and
+`static.nix` all build from this directory.

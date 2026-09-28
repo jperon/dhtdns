@@ -1,5 +1,5 @@
 /*
- * dhtmod.c — Lua 5.4 C module for the dhtdns APE POC.
+ * dhtmod.c — Lua 5.5 C module for the dhtdns APE POC.
  *
  * Exposes the primitives needed by lib/crypto.moon, lib/wire.moon and
  * lib/transport.moon, built only against Cosmopolitan libc (no Nix runtime

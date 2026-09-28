@@ -89,7 +89,7 @@ Options principales :
 ### Hors NixOS
 
 Le paquet par défaut (`nix build`) est un binaire statique musl de
-l'architecture hôte : Lua 5.4 + dhtmod, sans dépendance dynamique.
+l'architecture hôte : Lua 5.5 + dhtmod, sans dépendance dynamique.
 
 ```console
 $ nix build
@@ -361,9 +361,9 @@ Le démon :
 
 | Cible | Description |
 | --- | --- |
-| `.#static` | Binaire statique `x86_64-linux` : Lua 5.4 + dhtmod embarqués. |
+| `.#static` | Binaire statique `x86_64-linux` : Lua 5.5 + dhtmod embarqués. |
 | `.#static-aarch64` | Binaire statique musl aarch64, croisé depuis `x86_64-linux` (sortie définie seulement sur ce système). |
-| `.#cosmo` | APE x86-64 : un seul fichier exécutable sur Linux, macOS et Windows, Lua 5.4 et crypto embarquées. |
+| `.#cosmo` | APE x86-64 : un seul fichier exécutable sur Linux, macOS et Windows, Lua 5.5 et crypto embarquées. |
 | `.#cosmo-aarch64` | APE mono-architecture pour ARM64 (Apple Silicon, ARM64 Linux). |
 | `.#cosmo-fat` | APE « fat » : un unique fichier exécutable à la fois sur x86-64 et aarch64. |
 
