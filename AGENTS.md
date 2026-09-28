@@ -65,7 +65,7 @@ Règles absolues :
 
 ## Tests
 
-- Garder `busted spec` vert : **137 tests** après toute modification. La
+- Garder `busted spec` vert : **164 tests** après toute modification. La
   suite tourne sous **Lua 5.5 + dhtmod** via `nix develop -c busted spec` : le
   devShell fournit `lua5_5.withPackages { busted, moonscript, luafilesystem }`,
   `dhtmod.so` (`packages.<sys>.dhtmod-lua`) est sur `LUA_CPATH`, et
@@ -76,8 +76,39 @@ Règles absolues :
   (**17/17**), puis `cosmo/two-nodes.sh <out>/bin/dhtdns` (**PASS**).
   `.#static-aarch64` et `.#static-armv7` passent le même `--selftest` via
   `qemu-aarch64` et `qemu-arm` (`nix-shell -p qemu`).
+- `cosmo/two-groups.sh <binaire>` — bout en bout à **trois** nœuds : A sert
+  les groupes `x` (PSK1) et `z` (PSK2), B le seul groupe `x` (pair A), C le
+  seul groupe `z` (pair A) ; A n'est donc joignable qu'en entrant. Doit
+  afficher `two-groups: PASS`, pour le binaire statique comme pour l'APE
+  Cosmo.
 - Ne jamais annoncer un succès sans avoir exécuté la commande et vérifié sa
   sortie.
+
+## Plusieurs groupes
+
+- Un groupe = une zone + une PSK + ses pairs ; `[[groups]]` est **exclusif**
+  de `[group]` et de `[dns] zone`, assertion à l'appui dans `lib/config.moon`
+  (lignes 106-110). Zones deux à deux distinctes et non chevauchantes, PSK
+  toutes différentes (lignes 174-177) ; `[group]` + `[dns] zone` reste la
+  forme mono-groupe, qui remplit `groups[1]`.
+- Une DHT par groupe sur un **socket unique** : `dht.new_mux` (`lib/dht.moon`)
+  n'ouvre qu'un `add_udp`, le dispatch reste inchangé et le format filaire ne
+  porte aucun identifiant de groupe. L'aiguillage se fait en **essaiant chaque
+  session dans l'ordre**, la mauvaise PSK échouant sur le MAC sans effet de
+  bord. Ne pas introduire d'identifiant de groupe en clair dans la trame.
+- DNS aiguillé par zone : `resolver.new_multi` (`lib/resolver.moon`) route la
+  requête vers le premier résolveur dont la zone contient le nom. Les zones se
+  comparent par `sub`/longueur (`zone_suffix` dans `lib/config.moon`, même
+  principe dans `new_multi`), **jamais** par motif Lua : `-` est un caractère
+  spécial et une zone peut en contenir.
+- État : groupe 1 dans `state_dir` (`store.json`, `peers.json`), groupe `i > 1`
+  dans `state_dir/groups/<zone>/` (`dhtdns.moon`, `start_group`) — les
+  déploiements mono-groupe existants sont donc inchangés.
+- Module NixOS : les groupes supplémentaires se déclarent via l'option
+  `extraGroups` (`module.nix`), qui alimente `[[groups]]` et les assertions de
+  zones/PSK distinctes. Tant que `extraGroups` est vide, la config générée
+  reste **identique** à celle d'aujourd'hui (forme `[group]`, `dns.zone` non
+  écrit, chemin de store inchangé).
 
 ## Liste de modules embarqués
 
@@ -146,7 +177,7 @@ Règles absolues :
 ## Commandes utiles
 
 - `moonc -p` — précompiler un `.moon` vers stdout.
-- `nix develop -c busted spec` — suite de tests Lua 5.5 + dhtmod (137).
+- `nix develop -c busted spec` — suite de tests Lua 5.5 + dhtmod (164).
 - `nix build .#default` — binaire statique musl de l'architecture hôte
   (= `.#static` sur x86_64-linux), Lua 5.5 + dhtmod.
 - `nix build .#cosmo` — APE x86_64 (build pur).

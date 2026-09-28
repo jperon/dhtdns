@@ -21,6 +21,22 @@ port = 8053
 zone = "y"                      # zone servie localement : choix de ce membre
 ttl = 300
 
+# Plusieurs groupes : un nœud peut appartenir à plusieurs groupes, avec une
+# zone et une PSK par groupe. Cette forme REMPLACE `[group]` (ci-dessus) et
+# `[dns] zone` : elle ne peut pas coexister avec l'un des deux. Tous les
+# groupes partagent le même port et le même service DNS local, qui sert toutes
+# les zones. Deux zones ne peuvent être identiques ni se chevaucher
+# (`a.y` et `y`), et deux groupes ne peuvent partager la même PSK.
+# [[groups]]
+# zone = "y"                      # premier groupe : le groupe principal
+# psk_file = "/var/lib/dhtdns/psk"
+# peers = []
+#
+# [[groups]]
+# zone = "famille"
+# psk_file = "/var/lib/dhtdns/psk-famille"
+# peers = [ "[200::1]:5354" ]
+
 [host]
 name = "peron"                  # label simple sans point ; FQDN = "<name>.<zone>"
 
