@@ -1,8 +1,8 @@
 # dhtdns — directives pour les agents de code
 
 Service DNS pair-à-pair sur Yggdrasil. DHT Kademlia, PSK de groupe, zone
-`.y`. Code en **MoonScript** (compilé par `moonc`), cibles LuaJIT (`.#default`,
-backend ffi) et Lua 5.4 + dhtmod (`.{static,static-aarch64,static-armv7}` et
+`.y`. Code en **MoonScript** (compilé par `moonc`), unifié sur **Lua 5.4 +
+dhtmod** (`.#default` = `.#static`, `.#static-aarch64`, `.#static-armv7` et
 `.#cosmo`). Ce fichier contient des règles impératives, actionnables et
 vérifiables : n'écris aucune règle sans preuve dans le dépôt.
 
@@ -11,9 +11,10 @@ vérifiables : n'écris aucune règle sans preuve dans le dépôt.
 - Travailler dans `/home/jacques/programmes/net/dhtdns`.
 - Garder le périmètre : ne modifier que les fichiers nécessaires à la demande
   en cours.
-- Compiler avec `moonc`, viser le backend ffi sous LuaJIT (`.#default`) et le
-  backend `dhtmod` sous Lua 5.4 (`.#static`, `.#static-aarch64`,
-  `.#static-armv7`, `.#cosmo`).
+- Compiler avec `moonc`, viser le backend `dhtmod` sous Lua 5.4 (`.#default`,
+  `.#static`, `.#static-aarch64`, `.#static-armv7`, `.#cosmo`). Le backend
+  `ffi`/LuaJIT n'est plus utilisé par aucun build ; il ne subsiste que des
+  branches mortes dans `lib/*.moon`, en cours de suppression.
 - Ne pas inventer de fait : si une information n'est pas vérifiable dans le
   dépôt, ne pas coder et le signaler.
 
@@ -44,10 +45,11 @@ Règles absolues :
 
 ## Deux backends natifs
 
-- `lib/*.moon` choisissent au chargement `ffi` (LuaJIT, `.#default`) ou le
-  module C `dhtmod` (Lua 5.4 : builds statiques zig et APE Cosmo).
-- Ajouter toute primitive native nouvelle **dans les deux** backends, exposée
-  sous le même nom.
+- `lib/*.moon` choisissent au chargement `ffi` (backend historique LuaJIT,
+  plus utilisé par aucun build) ou le module C `dhtmod` (Lua 5.4 : `.#default`
+  et builds statiques zig / APE Cosmo).
+- Ajouter toute primitive native nouvelle dans le backend `dhtmod` sous le
+  même nom que la primitive ffi équivalente.
 - Ne pas utiliser `jit.*` : indisponible sous Cosmo.
 - `lib/socks5udp.moon` reste en **pur Lua** (ni FFI ni primitive native) : il
   est partagé par les deux backends. Son formatage d'adresse reste la forme
@@ -56,16 +58,21 @@ Règles absolues :
 
 ## Crypto
 
-- BLAKE2b + XChaCha20-Poly1305 : Monocypher côté LuaJIT (backend ffi),
-  `cosmo/dhtmod.c` côté Lua 5.4 (static zig et Cosmo).
+- BLAKE2b + XChaCha20-Poly1305 : Monocypher côté ffi (backend historique),
+  `cosmo/dhtmod.c` côté Lua 5.4 (Lua 5.4 : `.#default`, static zig et Cosmo).
 - Garder le format filaire **byte-compatible** : ne pas changer le nonce
   (24 octets), l'`ad`, ni les primitives sans mettre à jour le KAT dans
   `--selftest`.
 
 ## Tests
 
-- Garder `busted spec` vert : **121 tests** après toute modification (la
-  suite tourne encore sous LuaJIT/ffi à cette étape).
+- Garder `busted spec` vert : **121 tests** après toute modification. La
+  suite tourne sous **Lua 5.4 + dhtmod** via `nix develop -c busted spec` : le
+  devShell fournit `lua5_4.withPackages { busted, moonscript, luafilesystem }`,
+  `dhtmod.so` (`packages.<sys>.dhtmod-lua`) est sur `LUA_CPATH`, et
+  `cosmo/bit.lua` sert de module `bit` (natif sous LuaJIT, absent de Lua 5.4).
+  `require "ffi"` y échoue volontairement : `lib/*.moon` charge donc le
+  backend `dhtmod`.
 - Couche Cosmo : `nix build .#cosmo` (build pur), puis `--selftest`
   (**17/17**), puis `cosmo/two-nodes.sh` (**PASS**).
 - Couche statique Lua 5.4/dhtmod : `nix build .#static` puis `--selftest`
@@ -117,13 +124,12 @@ Règles absolues :
 - L'APE fat ne s'exécute pas depuis un store en lecture seule (auto-réécriture)
   : le copier hors du store, ou utiliser le loader.
 
-## Lanceur LuaJIT (`.#default`)
+## Lanceur LuaJIT (`launcher.c`, en cours de suppression)
 
-- `launcher.c` (utilisé seulement par `.#default` sous LuaJIT) n'accepte que
-  des adresses d'écoute **IPv6** : `parse_endpoint2` appelle
-  `inet_pton(AF_INET6)`, donc `dns.listen = "127.0.0.1"` échoue avec
-  « invalid IPv6 endpoint ». Écrire `::1`.
-- Les builds Lua 5.4/dhtmod (`static*`, `cosmo`) passent par
+- `.#default` n'est plus bâti sur `launcher.c` : le paquet historique
+  LuaJIT/Monocypher a été supprimé, le fichier n'est plus référencé par aucun
+  build et sera retiré au nettoyage suivant.
+- Les builds Lua 5.4/dhtmod (`.#default`/`static*`, `cosmo`) passent par
   `cosmo/lua_dhtdns.c` : `dhtmod` mappe les littéraux IPv4 sur un socket
   `AF_INET6`, et leur `--selftest` binde et échange bien via `127.0.0.1`.
 
@@ -131,7 +137,8 @@ Règles absolues :
 
 - Option `services.dhtdns.variant` : `cosmo` par défaut, `static` = musl.
 - `package` est prioritaire sur `variant`.
-- `variant = "static"` cible `pkgs.dhtdns-static`, pas `pkgs.dhtdns`.
+- `variant = "static"` cible `pkgs.dhtdns-static` ; `pkgs.dhtdns` pointe
+  désormais sur le même binaire statique (défaut du flake).
 
 ## Hors périmètre
 
@@ -142,7 +149,9 @@ Règles absolues :
 ## Commandes utiles
 
 - `moonc -p` — précompiler un `.moon` vers stdout.
-- `busted spec` — suite de tests Lua (121).
+- `nix develop -c busted spec` — suite de tests Lua 5.4 + dhtmod (121).
+- `nix build .#default` — binaire statique musl de l'architecture hôte
+  (= `.#static` sur x86_64-linux), Lua 5.4 + dhtmod.
 - `nix build .#cosmo` — APE x86_64 (build pur).
 - `nix build .#static` — binaire statique musl x86_64 (Lua 5.4 + dhtmod).
 - `nix build .#static-aarch64` — binaire statique musl aarch64 (Lua 5.4 +
