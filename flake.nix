@@ -89,18 +89,18 @@
       nixosModules.default = import ./module.nix;
       devShells = forEachSystem (pkgs:
         let
-          lua = pkgs.lua5_4.withPackages (p: [ p.busted p.moonscript p.luafilesystem ]);
+          lua = pkgs.lua5_5.withPackages (p: [ p.busted p.moonscript p.luafilesystem ]);
           dhtmodLua = pkgs.callPackage ./dhtmod-lua.nix { };
         in {
           default = pkgs.mkShell {
             packages = [ lua dhtmodLua ];
-            # The suite runs on Lua 5.4 + dhtmod: dhtmod.so must be on
-            # LUA_CPATH, and `bit` (absent from stock Lua 5.4) must resolve to
+            # The suite runs on Lua 5.5 + dhtmod: dhtmod.so must be on
+            # LUA_CPATH, and `bit` (absent from stock Lua 5.5) must resolve to
             # cosmo/bit.lua, the same shim the Cosmo/static builds embed as
             # module "bit".
             shellHook = ''
-              export LUA_PATH="$PWD/cosmo/?.lua;${lua}/share/lua/5.4/?.lua;${lua}/share/lua/5.4/?/init.lua;;"
-              export LUA_CPATH="${dhtmodLua}/lib/lua/5.4/?.so;${lua}/lib/lua/5.4/?.so;;"
+              export LUA_PATH="$PWD/cosmo/?.lua;${lua}/share/lua/5.5/?.lua;${lua}/share/lua/5.5/?/init.lua;;"
+              export LUA_CPATH="${dhtmodLua}/lib/lua/5.5/?.so;${lua}/lib/lua/5.5/?.so;;"
             '';
           };
         });

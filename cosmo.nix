@@ -23,8 +23,8 @@
 , bash
 # "x86_64" or "aarch64".
 , arch ? "x86_64"
-# Vendored Lua version: 5.4 (default, unchanged) or 5.5.
-, luaVersion ? "5.4"
+# Vendored Lua version: 5.5 (default) or 5.4.
+, luaVersion ? "5.5"
 # Merge an x86_64 and an aarch64 build into a single fat APE.
 , fat ? false
 # Pinned Cosmopolitan toolchain (see cosmocc.nix); override to test another.

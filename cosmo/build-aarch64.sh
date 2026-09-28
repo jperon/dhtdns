@@ -10,7 +10,7 @@
 # Usage: cosmo/build-aarch64.sh [OUTPUT]
 # Env:
 #   COSMO          cosmocc root (default /opt/cosmo)
-#   LUA_VERSION    vendored Lua version: 5.4 (default) or 5.5
+#   LUA_VERSION    vendored Lua version: 5.5 (default) or 5.4
 #   LUA_INCLUDE    directory holding lua.h (default cosmo/third_party/lua[55])
 #   LUA_LIB        aarch64 lua.a (default: built by build-lua.sh)
 #   APELINK        apelink executable (default $COSMO/bin/apelink)
@@ -25,7 +25,7 @@ cd "$root"
 
 COSMO="${COSMO:-/opt/cosmo}"
 LUA_ROOT="$root/cosmo"
-LUA_VERSION="${LUA_VERSION:-5.4}"
+LUA_VERSION="${LUA_VERSION:-5.5}"
 case "$LUA_VERSION" in
   5.4) lua_subdir="third_party/lua" ;;
   5.5) lua_subdir="third_party/lua55" ;;

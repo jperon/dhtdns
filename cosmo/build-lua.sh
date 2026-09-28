@@ -12,7 +12,7 @@
 #   ARCH        target architecture (default x86_64)
 #   CC / AR     compiler and archiver (default <ARCH>-unknown-cosmo-{cc,ar})
 #   BUILD_DIR   scratch directory (default <root>/build/cosmo-lua-<ARCH>)
-#   LUA_VERSION vendored Lua version: 5.4 (default) or 5.5
+#   LUA_VERSION vendored Lua version: 5.5 (default) or 5.4
 #   LUA_SRC     override the vendored source directory
 set -euo pipefail
 
@@ -24,7 +24,7 @@ CC="${COSMO_CC:-$ARCH-unknown-cosmo-cc}"
 AR="${COSMO_AR:-$ARCH-unknown-cosmo-ar}"
 OUTPUT="${1:-$root/build/cosmo-lua-$ARCH/lua.a}"
 BUILD="${BUILD_DIR:-$(dirname "$OUTPUT")}"
-LUA_VERSION="${LUA_VERSION:-5.4}"
+LUA_VERSION="${LUA_VERSION:-5.5}"
 
 # CORE_O + LIB_O from the version's src/Makefile, no interpreter, no test
 # library. Lua 5.4.3 and Lua 5.5.0 happen to share the exact same object

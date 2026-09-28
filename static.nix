@@ -13,7 +13,7 @@
 # embeds text, no bytecode), so the host version cannot change the binary.
 { lib, pkgs, zigTarget ? "x86_64-linux-musl"
 , zigCpu ? null
-, luaVersion ? "5.4"
+, luaVersion ? "5.5"
 , source ? ./. }:
 
 let

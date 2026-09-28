@@ -7,7 +7,7 @@
 # Usage: cosmo/build.sh [OUTPUT]
 # Env:
 #   COSMO          cosmocc root (a release tarball or a checkout; default /opt/cosmo)
-#   LUA_VERSION    vendored Lua version: 5.4 (default) or 5.5
+#   LUA_VERSION    vendored Lua version: 5.5 (default) or 5.4
 #   LUA_INCLUDE    directory holding lua.h/lauxlib.h/lualib.h
 #   LUA_LIB        path to lua.a (default: checkout archive, else built here)
 #   CC             x86_64 cross compiler (default x86_64-unknown-cosmo-cc)
@@ -21,7 +21,7 @@ cd "$root"
 
 COSMO="${COSMO:-/opt/cosmo}"
 LUA_ROOT="$root/cosmo"
-LUA_VERSION="${LUA_VERSION:-5.4}"
+LUA_VERSION="${LUA_VERSION:-5.5}"
 case "$LUA_VERSION" in
   5.4) lua_subdir="third_party/lua" ;;
   5.5) lua_subdir="third_party/lua55" ;;
