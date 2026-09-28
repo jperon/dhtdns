@@ -26,8 +26,8 @@ parse = (text) ->
       body = s\match("^%[(.*)%]$")
       if not body then error "toml: ligne " .. line .. ": tableau invalide"
       result = {}
-      for item in (body .. ",")\gmatch("(.-),")
-        item = trim item
+      for raw in (body .. ",")\gmatch("(.-),")
+        item = trim raw
         if item ~= ""
           result[#result + 1] = value(item, line)
       return result
@@ -35,8 +35,8 @@ parse = (text) ->
       body = s\match("^{(.*)}$")
       if not body then error "toml: ligne " .. line .. ": table invalide"
       result = {}
-      for item in (body .. ",")\gmatch("(.-),")
-        item = trim item
+      for raw in (body .. ",")\gmatch("(.-),")
+        item = trim raw
         if item ~= ""
           k, v = item\match("^([^=]+)=(.*)$")
           if not k then error "toml: ligne " .. line .. ": table invalide"
