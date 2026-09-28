@@ -8,39 +8,39 @@
       systems = [ "x86_64-linux" "aarch64-linux" "armv7l-linux" ];
       forEachSystem = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
     in {
-      packages = forEachSystem (pkgs:
-        {
-          default = pkgs.callPackage ./default.nix { };
-        } // pkgs.lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "x86_64-linux")
-          (let
-            cosmocc = pkgs.callPackage ./cosmocc.nix { };
-          in {
-            inherit cosmocc;
-            # Every static flavour links Lua 5.4 + dhtmod and is cross-built
-            # with `zig cc` (musl + compiler-rt from the binary cache), so no
-            # GCC cross toolchain, `pkgsCross` or `pkgsStatic` is evaluated.
-            static = pkgs.callPackage ./static.nix {
-              zigTarget = "x86_64-linux-musl";
-            };
-            static-aarch64 = pkgs.callPackage ./static.nix {
-              zigTarget = "aarch64-linux-musl";
-            };
-            # Tuned for the OpenWrt ipq806x target (Krait: ARMv7-A, NEON,
-            # VFPv4): `arm-linux-musleabihf` with `-mcpu=cortex_a15`.
-            static-armv7 = pkgs.callPackage ./static.nix {
-              zigTarget = "arm-linux-musleabihf";
-              zigCpu = "cortex_a15";
-            };
-            cosmo = pkgs.callPackage ./cosmo.nix { cosmoccToolchain = cosmocc; };
-            cosmo-aarch64 = pkgs.callPackage ./cosmo.nix {
-              cosmoccToolchain = cosmocc;
-              arch = "aarch64";
-            };
-            cosmo-fat = pkgs.callPackage ./cosmo.nix {
-              cosmoccToolchain = cosmocc;
-              fat = true;
-            };
-          }));
+      packages = forEachSystem (pkgs: {
+        default = pkgs.callPackage ./default.nix { };
+        dhtmod-lua = pkgs.callPackage ./dhtmod-lua.nix { };
+      } // pkgs.lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "x86_64-linux")
+        (let
+          cosmocc = pkgs.callPackage ./cosmocc.nix { };
+        in {
+          inherit cosmocc;
+          # Every static flavour links Lua 5.4 + dhtmod and is cross-built
+          # with `zig cc` (musl + compiler-rt from the binary cache), so no
+          # GCC cross toolchain, `pkgsCross` or `pkgsStatic` is evaluated.
+          static = pkgs.callPackage ./static.nix {
+            zigTarget = "x86_64-linux-musl";
+          };
+          static-aarch64 = pkgs.callPackage ./static.nix {
+            zigTarget = "aarch64-linux-musl";
+          };
+          # Tuned for the OpenWrt ipq806x target (Krait: ARMv7-A, NEON,
+          # VFPv4): `arm-linux-musleabihf` with `-mcpu=cortex_a15`.
+          static-armv7 = pkgs.callPackage ./static.nix {
+            zigTarget = "arm-linux-musleabihf";
+            zigCpu = "cortex_a15";
+          };
+          cosmo = pkgs.callPackage ./cosmo.nix { cosmoccToolchain = cosmocc; };
+          cosmo-aarch64 = pkgs.callPackage ./cosmo.nix {
+            cosmoccToolchain = cosmocc;
+            arch = "aarch64";
+          };
+          cosmo-fat = pkgs.callPackage ./cosmo.nix {
+            cosmoccToolchain = cosmocc;
+            fat = true;
+          };
+        }));
       # Overlay exposing every flavour as `pkgs.dhtdns*`, so a NixOS config
       # can select one with `services.dhtdns.package` (e.g.
       # `pkgs.dhtdns` for the static musl build, `pkgs.dhtdns-cosmo` for the
@@ -48,6 +48,7 @@
       # x86_64-linux (they are cross-built there).
       overlays.default = final: prev: {
         dhtdns = self.packages.${prev.stdenv.hostPlatform.system}.default;
+        dhtmod-lua = self.packages.${prev.stdenv.hostPlatform.system}.dhtmod-lua;
       } // prev.lib.optionalAttrs
         (prev.stdenv.hostPlatform.system == "x86_64-linux") {
         dhtdns-static = self.packages.${prev.stdenv.hostPlatform.system}.static;
@@ -56,10 +57,22 @@
         dhtdns-cosmo-fat = self.packages.${prev.stdenv.hostPlatform.system}.cosmo-fat;
       };
       nixosModules.default = import ./module.nix;
-      devShells = forEachSystem (pkgs: {
-        default = pkgs.mkShell {
-          packages = [ pkgs.luajitPackages.moonscript pkgs.luajitPackages.luafilesystem pkgs.luajitPackages.busted ];
-        };
-      });
+      devShells = forEachSystem (pkgs:
+        let
+          lua = pkgs.lua5_4.withPackages (p: [ p.busted p.moonscript p.luafilesystem ]);
+          dhtmodLua = pkgs.callPackage ./dhtmod-lua.nix { };
+        in {
+          default = pkgs.mkShell {
+            packages = [ lua dhtmodLua ];
+            # Lua 5.4 has no `ffi`: `require "ffi"` fails and `lib/*.moon`
+            # loads the dhtmod backend. dhtmod.so must be on LUA_CPATH, and
+            # `bit` (native under LuaJIT) must resolve to cosmo/bit.lua, the
+            # same shim the Cosmo/static builds embed as module "bit".
+            shellHook = ''
+              export LUA_PATH="$PWD/cosmo/?.lua;${lua}/share/lua/5.4/?.lua;${lua}/share/lua/5.4/?/init.lua;;"
+              export LUA_CPATH="${dhtmodLua}/lib/lua/5.4/?.so;${lua}/lib/lua/5.4/?.so;;"
+            '';
+          };
+        });
     };
 }
