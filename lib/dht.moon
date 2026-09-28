@@ -160,6 +160,15 @@ new = (opts) ->
       node.storage[key] = nil if value_expired value, now
     true
 
+  -- Contacts persistables : on écarte ceux qui ont échoué trois fois.
+  node.contacts = =>
+    contacts = {}
+    for _, bucket in ipairs node.buckets
+      for _, contact in ipairs bucket
+        continue if contact.failures >= 3
+        contacts[#contacts + 1] = { id: contact.id, addr: contact.addr }
+    contacts
+
   node.stats = =>
     count = 0
     for _, bucket in pairs node.buckets
@@ -411,4 +420,24 @@ new = (opts) ->
   node.addr = node.handle\local_addr()
   node
 
-{ :new, :distance, :xor_closer, :closest_contacts, :common_prefix, :value_expired, :accept_value }
+-- Adresses à contacter au bootstrap : toutes les adresses de la config, dans
+-- l'ordre et jamais retirées, puis les contacts appris et relus de peers.json
+-- qui n'y figurent pas déjà. `saved` peut être nil.
+bootstrap_addrs = (configured, saved) ->
+  addrs = {}
+  seen = {}
+  for _, addr in ipairs(configured or {})
+    continue unless type(addr) == "string" and addr ~= ""
+    continue if seen[addr]
+    seen[addr] = true
+    addrs[#addrs + 1] = addr
+  for _, contact in ipairs(saved or {})
+    continue unless type(contact) == "table"
+    addr = contact.addr
+    continue unless type(addr) == "string" and addr ~= ""
+    continue if seen[addr]
+    seen[addr] = true
+    addrs[#addrs + 1] = addr
+  addrs
+
+{ :new, :distance, :xor_closer, :closest_contacts, :common_prefix, :value_expired, :accept_value, :bootstrap_addrs }

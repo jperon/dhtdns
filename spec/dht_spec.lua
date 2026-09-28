@@ -265,4 +265,35 @@ describe("dht", function()
     loop:run()
     assert.are.equal("timeout", result)
   end)
+
+  it("expose les contacts persistables", function()
+    local loop = transport.new_loop()
+    local session = wire.new_session(string.rep("p", 32))
+    local node = dht.new { loop = loop, session = session, id = id("00"), bind_ip = "::1", bind_port = 0 }
+    local first = id("01")
+    local second = id("02")
+    assert.is_true(node:add_contact(first, "first"))
+    assert.is_true(node:add_contact(second, "second"))
+    assert.are.equal(2, #node:contacts())
+    for _, bucket in pairs(node.buckets) do
+      for _, contact in ipairs(bucket) do
+        if contact.id == first then contact.failures = 3 end
+      end
+    end
+    local contacts = node:contacts()
+    assert.are.equal(1, #contacts)
+    assert.are.equal(second, contacts[1].id)
+    assert.are.equal("second", contacts[1].addr)
+  end)
+
+  it("combine adresses de config et contacts relus", function()
+    local configured = { "[::1]:1", "[::2]:2" }
+    local saved = {
+      { id = id("01"), addr = "[::2]:2" },
+      { id = id("02"), addr = "[::3]:3" },
+    }
+    assert.are.same({ "[::1]:1", "[::2]:2", "[::3]:3" }, dht.bootstrap_addrs(configured, saved))
+    assert.are.same(configured, dht.bootstrap_addrs(configured, nil))
+    assert.are.same({ "[::9]:9" }, dht.bootstrap_addrs({}, { { id = id("03"), addr = "[::9]:9" } }))
+  end)
 end)

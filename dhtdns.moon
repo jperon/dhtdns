@@ -16,6 +16,7 @@ resolver = require "lib.resolver"
 net = require "lib.net"
 dns = require "lib.dns"
 fs = require "lib.fs"
+peers = require "lib.peers"
 dhtmod = require "dhtmod"
 
 arg = _G.arg or {}
@@ -352,6 +353,9 @@ main = ->
   -- publication. Un pair-contact appris par un `ping` entrant ne prouve pas
   -- que notre dernière publication est partie : on s'en sert pour republicer.
   publish_state = { reached: 0 }
+  peers_path = cfg.node.state_dir .. "/peers.json"
+  saved = peers.load peers_path
+  bootstrap_addrs = dht.bootstrap_addrs cfg.group.peers, saved
   publish node, store_obj, cfg, id, publish_state
   r = resolver.new dht: node, store: store_obj, zone: cfg.dns.zone, ttl: cfg.dns.ttl, loop: loop
   dns_handle = nil
@@ -374,17 +378,29 @@ main = ->
   tick = nil
   tick = =>
     node\tick!
-    if #cfg.group.peers > 0
+    if #bootstrap_addrs > 0
       if node\stats!.contacts == 0
-        node\bootstrap cfg.group.peers, -> publish node, store_obj, cfg, id, publish_state
+        node\bootstrap bootstrap_addrs, -> publish node, store_obj, cfg, id, publish_state
       else if publish_state.reached == 0
         publish node, store_obj, cfg, id, publish_state
     loop\add_timer 60, tick
   loop\add_timer 60, tick
-  loop\add_timer 30, => store_obj.save!
+  -- Sauvegarde périodique de l\'état : entrepôt puis table de routage. Ré-armée
+  -- explicitement, `loop\add_timer` n\'étant pas récursif. On n\'écrit peers.json
+  -- que si la table de routage est non vide : une liste vide ne doit pas
+  -- écraser une bonne liste lorsque le réseau est tombé.
+  save_state = nil
+  save_state = =>
+    store_obj.save!
+    contacts = node\contacts!
+    if #contacts > 0
+      ok, err = pcall peers.save, peers_path, contacts
+      io.stderr\write "dhtdns: peers.json non sauvegardé : " .. tostring(err) .. "\n" unless ok
+    loop\add_timer 30, save_state
+  loop\add_timer 30, save_state
   -- Republier dès la fin du bootstrap : la publication initiale ci-dessus
   -- n'atteint personne, la table de routage étant vide avant le bootstrap.
-  node\bootstrap cfg.group.peers, -> publish node, store_obj, cfg, id, publish_state
+  node\bootstrap bootstrap_addrs, -> publish node, store_obj, cfg, id, publish_state
   loop\run!
 
 main! if is_main

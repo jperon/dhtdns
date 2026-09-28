@@ -5,6 +5,7 @@ lib.dht=lib/dht.moon
 lib.dns=lib/dns.moon
 lib.fs=lib/fs.moon
 lib.net=lib/net.moon
+lib.peers=lib/peers.moon
 lib.records=lib/records.moon
 lib.resolver=lib/resolver.moon
 lib.socks5udp=lib/socks5udp.moon
