@@ -160,14 +160,25 @@ print_type = (value, rtype, zone) ->
         seen[line] = true
   return
 
+-- Choix du groupe pour la commande `resolve` : celui dont la zone est un
+-- suffixe du nom demandé (`name` se terminant par `"." .. zone`, l'apex `zone`
+-- lui-même étant exclu). À défaut — nom hors zone — on retient le premier
+-- groupe, le nom demandé est alors pris comme relatif.
+pick_group = (cfg, wanted) ->
+  for g in *cfg.groups
+    zone = g.zone
+    return g if #wanted > #zone + 1 and wanted\sub(-#zone - 1) == "." .. zone
+  cfg.groups[1]
+
 resolve = ->
   assert config_path, "dhtdns: --config FILE requis"
   cfg = config.load config_path
+  g = pick_group cfg, name
   loop = transport.new_loop!
   id = crypto.hex_encode crypto.random_bytes 20
   node = dht.new {
     loop: loop
-    session: wire.new_session cfg.psk_bin
+    session: wire.new_session g.psk_bin
     id: id
     bind_ip: cfg.node.listen
     bind_port: 0
@@ -182,16 +193,16 @@ resolve = ->
   loop\add_timer 10, finish
   -- La clé DHT porte le nom relatif : le nom demandé peut être donné avec ou
   -- sans la zone locale.
-  zone_suffix = "." .. cfg.dns.zone
+  zone_suffix = "." .. g.zone
   relative = if #name > #zone_suffix and name\sub(-#zone_suffix) == zone_suffix
     name\sub 1, #name - #zone_suffix
   else
     name
-  node\set_configured cfg.group.peers
-  node\bootstrap cfg.group.peers, ->
+  node\set_configured g.peers
+  node\bootstrap g.peers, ->
     node\get records.key(relative), (value) ->
       if value
-        print_type value, wanted_type, cfg.dns.zone
+        print_type value, wanted_type, g.zone
       else
         io.stderr\write "aucun enregistrement pour " .. name .. "\n"
       finish!
@@ -336,84 +347,100 @@ main = ->
   cfg.node.address = cfg.node.address or net.own_yggdrasil_ipv6(cfg.node.if_name)
   assert cfg.node.address, "dhtdns: adresse locale introuvable sur " .. tostring(cfg.node.if_name)
   id = load_id cfg
-  ensure_parent cfg.node.state_dir .. "/store.json"
-  store_obj = store.new cfg.node.state_dir .. "/store.json"
-  store_ok, store_err = pcall store_obj.load
-  io.stderr\write "dhtdns: store.json ignoré : " .. tostring(store_err) .. "\n" unless store_ok
   loop = transport.new_loop!
-  node = dht.new {
+  -- Un seul socket pour tous les groupes : le multiplexeur aiguille chaque
+  -- trame vers le groupe qui sait la déchiffrer.
+  mux = dht.new_mux {
     loop: loop
-    session: wire.new_session cfg.psk_bin
-    id: id
     bind_ip: cfg.node.listen
     bind_port: cfg.node.port
     socks5_udp: cfg.node.socks5_udp
     verbose: verbose
   }
-  -- État de publication : `reached` = nœuds atteints par la dernière
-  -- publication. Un pair-contact appris par un `ping` entrant ne prouve pas
-  -- que notre dernière publication est partie : on s'en sert pour republicer.
-  publish_state = { reached: 0 }
-  node\set_configured cfg.group.peers
-  peers_path = cfg.node.state_dir .. "/peers.json"
-  saved = peers.load peers_path
-  bootstrap_addrs = dht.bootstrap_addrs cfg.group.peers, saved
-  publish node, store_obj, cfg, id, publish_state
-  r = resolver.new dht: node, store: store_obj, zone: cfg.dns.zone, ttl: cfg.dns.ttl, loop: loop
+  -- Un contexte DHT par groupe : nœud, entrepôt, table de routage et résolveur
+  -- sont indépendants, seul `publish` est commun (mêmes enregistrements publiés
+  -- dans chaque groupe). Le premier groupe garde les chemins d'existants
+  -- (state_dir/store.json) : c'est le déploiement mono-groupe d'origine.
+  start_group = (g, index) ->
+    state_dir = if index == 1
+      cfg.node.state_dir
+    else
+      cfg.node.state_dir .. "/groups/" .. g.zone
+    ensure_parent state_dir .. "/store.json"
+    store_obj = store.new state_dir .. "/store.json"
+    store_ok, store_err = pcall store_obj.load
+    io.stderr\write "dhtdns: store.json ignoré : " .. tostring(store_err) .. "\n" unless store_ok
+    node = mux\add { id: id, session: wire.new_session g.psk_bin }
+    -- État de publication : `reached` = nœuds atteints par la dernière
+    -- publication. Un pair-contact appris par un `ping` entrant ne prouve pas
+    -- que notre dernière publication est partie : on s'en sert pour republicier.
+    publish_state = { reached: 0 }
+    node\set_configured g.peers
+    peers_path = state_dir .. "/peers.json"
+    saved = peers.load peers_path
+    bootstrap_addrs = dht.bootstrap_addrs g.peers, saved
+    publish node, store_obj, cfg, id, publish_state
+    r = resolver.new dht: node, store: store_obj, zone: g.zone, ttl: cfg.dns.ttl, loop: loop
+    republish = nil
+    republish = =>
+      publish node, store_obj, cfg, id, publish_state
+      loop\add_timer cfg.dns.ttl / 2, republish
+    loop\add_timer cfg.dns.ttl / 2, republish
+    -- tick périodique : purge les contacts morts et l'entrepôt, et rattrape la
+    -- publication. `loop\add_timer` n'est pas récursif, d'où la ré-armée
+    -- explicite, comme `republish`.
+    --   - aucun contact : le réseau n'était pas prêt au démarrage, on relance le
+    --     bootstrap (portable, VM) ;
+    --   - table clairsemée (moins de `node.k` contacts) : on rejoue le bootstrap
+    --     large, contacts appris compris ;
+    --   - table pleine : une fois sur cinq, on rejoue le bootstrap des SEULS
+    --     pairs de la configuration, pour les recontacter et les ré-épingler —
+    --     sans quoi ils seraient évincés par les contacts appris et le groupe
+    --     se scinderait en deux DHT disjoints ;
+    --   - contacts mais dernière publication à 0 nœud atteint (le seul contact
+    --     peut venir d'un `ping` entrant, et notre `put` n'est parti nulle
+    --     part) : on republie sur-le-champ, quand ce tick ne relance rien.
+    tick = nil
+    tick_count = 0
+    tick = =>
+      node\tick!
+      node\refresh!
+      tick_count += 1
+      if #bootstrap_addrs > 0 and node\stats!.contacts < node.k
+        node\bootstrap bootstrap_addrs, -> publish node, store_obj, cfg, id, publish_state
+      else if #g.peers > 0 and tick_count % 5 == 0
+        node\bootstrap g.peers, ->
+      else if publish_state.reached == 0
+        publish node, store_obj, cfg, id, publish_state
+      loop\add_timer 60, tick
+    loop\add_timer 60, tick
+    -- Sauvegarde périodique de l'état : entrepôt puis table de routage. Ré-armée
+    -- explicitement, `loop:add_timer` n'étant pas récursif. On n'écrit peers.json
+    -- que si la table de routage est non vide : une liste vide ne doit pas
+    -- écraser une bonne liste lorsque le réseau est tombé.
+    save_state = nil
+    save_state = =>
+      store_obj.save!
+      contacts = node\contacts!
+      if #contacts > 0
+        ok, err = pcall peers.save, peers_path, contacts
+        io.stderr\write "dhtdns: peers.json non sauvegardé : " .. tostring(err) .. "\n" unless ok
+      loop\add_timer 30, save_state
+    loop\add_timer 30, save_state
+    -- Republier dès la fin du bootstrap : la publication initiale ci-dessus
+    -- n'atteint personne, la table de routage étant vide avant le bootstrap.
+    node\bootstrap bootstrap_addrs, -> publish node, store_obj, cfg, id, publish_state
+    io.stderr\write "groupe " .. g.zone .. " : " .. #(g.peers or {}) .. " pair(s) configuré(s)\n" if verbose
+    r
+  resolvers = {}
+  for i, g in ipairs cfg.groups
+    table.insert resolvers, start_group g, i
+  multi = resolver.new_multi resolvers
   dns_handle = nil
   dns_handle = loop\add_udp cfg.dns.listen, cfg.dns.port, (data, src) ->
-    r\handle_async data, (response) ->
+    multi\handle_async data, (response) ->
       loop\sendto dns_handle, response, src if response
-  republish = nil
-  republish = =>
-    publish node, store_obj, cfg, id, publish_state
-    loop\add_timer cfg.dns.ttl / 2, republish
-  loop\add_timer cfg.dns.ttl / 2, republish
-  -- tick périodique : purge les contacts morts et l'entrepôt, et rattrape la
-  -- publication. `loop\add_timer` n'est pas récursif, d'où la ré-armée
-  -- explicite, comme `republish`.
-  --   - aucun contact : le réseau n'était pas prêt au démarrage, on relance le
-  --     bootstrap (portable, VM) ;
-  --   - table clairsemée (moins de `node.k` contacts) : on rejoue le bootstrap
-  --     large, contacts appris compris ;
-  --   - table pleine : une fois sur cinq, on rejoue le bootstrap des SEULS
-  --     pairs de la configuration, pour les recontacter et les ré-épingler —
-  --     sans quoi ils seraient évincés par les contacts appris et le groupe
-  --     se scinderait en deux DHT disjoints ;
-  --   - contacts mais dernière publication à 0 nœud atteint (le seul contact
-  --     peut venir d'un `ping` entrant, et notre `put` n'est parti nulle
-  --     part) : on republie sur-le-champ, quand ce tick ne relance rien.
-  tick = nil
-  tick_count = 0
-  tick = =>
-    node\tick!
-    node\refresh!
-    tick_count += 1
-    if #bootstrap_addrs > 0 and node\stats!.contacts < node.k
-      node\bootstrap bootstrap_addrs, -> publish node, store_obj, cfg, id, publish_state
-    else if #cfg.group.peers > 0 and tick_count % 5 == 0
-      node\bootstrap cfg.group.peers, ->
-    else if publish_state.reached == 0
-      publish node, store_obj, cfg, id, publish_state
-    loop\add_timer 60, tick
-  loop\add_timer 60, tick
-  -- Sauvegarde périodique de l'état : entrepôt puis table de routage. Ré-armée
-  -- explicitement, `loop:add_timer` n'étant pas récursif. On n'écrit peers.json
-  -- que si la table de routage est non vide : une liste vide ne doit pas
-  -- écraser une bonne liste lorsque le réseau est tombé.
-  save_state = nil
-  save_state = =>
-    store_obj.save!
-    contacts = node\contacts!
-    if #contacts > 0
-      ok, err = pcall peers.save, peers_path, contacts
-      io.stderr\write "dhtdns: peers.json non sauvegardé : " .. tostring(err) .. "\n" unless ok
-    loop\add_timer 30, save_state
-  loop\add_timer 30, save_state
-  -- Republier dès la fin du bootstrap : la publication initiale ci-dessus
-  -- n'atteint personne, la table de routage étant vide avant le bootstrap.
-  node\bootstrap bootstrap_addrs, -> publish node, store_obj, cfg, id, publish_state
   loop\run!
 
 main! if is_main
-{ :main, :parse_args, :load_id }
+{ :main, :parse_args, :load_id, :pick_group }
