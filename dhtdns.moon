@@ -298,8 +298,10 @@ selftest = ->
   check "DNS rcode NXDOMAIN et drapeaux qr/aa/ra", (string.byte(response, 3) == 0x84 and string.byte(response, 4) == 0x83), string.format("%02x%02x", string.byte(response, 3), string.byte(response, 4))
 
   -- Troncature TC sans EDNS (RFC 1035 §4.2.1, RFC 2181 §9) : 40 AAAA ne
-  -- tiennent pas dans 512 octets. `&` n'existe pas en Lua 5.4 : on teste le
-  -- bit 9 (0x0200) par une division, sous Lua 5.4 comme sous Cosmo.
+  -- tiennent pas dans 512 octets. Le bit TC (bit 9 du champ flags, 0x0200) est
+  -- extrait par division ; les opérateurs bitwise natifs existent depuis
+  -- Lua 5.3 et moonc 0.8.0 compile `&`/`|`, donc ce n'est pas une contrainte
+  -- de langage.
   q_tc = dns.parse_query u16(0x1234) .. u16(0x0100) .. u16(1) .. u16(0) .. u16(0) .. u16(0) ..
     dns.encode_name("x.y") .. u16(28) .. u16(1)
   many = {}

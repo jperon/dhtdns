@@ -37,10 +37,10 @@ Règles absolues :
   `ttl`, `services`.
 - **Parenthéser les appels à littéraux de chaîne** : `f "x", "y"` ne passe
   qu'UN argument ; écrire `f("x", "y")`.
-- **Ne jamais réassigner une variable de boucle `for`** : sous Lua 5.5
-  (comme Lua 5.4) le compteur est constant dans le corps de la boucle, une
-  affectation y est une erreur de compilation (`attempt to assign to const
-  variable`). Utiliser une variable locale pour accumuler.
+- **Ne jamais réassigner une variable de boucle `for`** : sous Lua 5.5 le
+  compteur est constant dans le corps de la boucle, une affectation y est une
+  erreur de compilation (`attempt to assign to const variable`). Utiliser une
+  variable locale pour accumuler.
 - **Toujours compiler réellement (`moonc -p FILE`) avant de conclure** qu'un
   fichier est bon : une erreur de syntaxe MoonScript ne se voit qu'à la
   compilation/exécution, pas à la relecture.

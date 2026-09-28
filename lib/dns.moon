@@ -1,6 +1,6 @@
--- `bit` n'existe pas dans Lua 5.4 : le module "bit" est fourni par le shim
--- cosmo/bit.lua (opérateurs Lua 5.4 &/|), embarqué sous ce nom par les builds
--- et sur le LUA_PATH de la suite de tests.
+-- Lua 5.5 (comme toute PUC-Lua) n'a pas de module `bit` : le module "bit" est
+-- fourni par le shim cosmo/bit.lua (opérateurs natifs `&`/`|`, Lua >= 5.3),
+-- embarqué sous ce nom par les builds et sur le LUA_PATH de la suite de tests.
 bit = require "bit"
 u16 = (n) -> string.char math.floor(n / 256) % 256, n % 256
 u32 = (n) -> string.char math.floor(n / 16777216) % 256, math.floor(n / 65536) % 256, math.floor(n / 256) % 256, n % 256

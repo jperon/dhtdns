@@ -1,4 +1,4 @@
--- Backend unique : dhtmod (Lua 5.4), la couche native C partagée par les
+-- Backend unique : dhtmod (Lua 5.5), la couche native C partagée par les
 -- builds statiques zig et l'APE Cosmo.
 dhtmod = require "dhtmod"
 
