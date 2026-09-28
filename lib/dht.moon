@@ -108,6 +108,16 @@ accept_value = (old, new, now) ->
   return new if new.origin == old.origin and (new.ts or 0) >= (old.ts or 0)
   nil
 
+-- Adresse de la passerelle SOCKS5 normalisée en forme canonique RFC 5952
+-- (les DHT comparent les adresses en texte) ; nil si absente.
+normalize_socks5 = (value) ->
+  return nil if value == nil or value == ""
+  ip, port = socks5udp.split_endpoint value
+  raw = ip and socks5udp.parse_ipv6 ip
+  if raw
+    return "[" .. socks5udp.format_ipv6(raw) .. "]:" .. tostring(port)
+  value
+
 new = (opts) ->
   assert opts.loop and opts.session, "loop et session requis"
   assert valid_id opts.id, "identifiant invalide"
@@ -442,12 +452,13 @@ new = (opts) ->
         node.storage[key] = accepted if accepted ~= nil
         cb accepted or value
 
-  node.on_datagram = (frame, src) =>
-    payload, reason = node.session\open(frame)
-    if not payload
-      node.log "trame ignorée: " .. tostring(reason)
-      return false
+  -- Ouverture seule : rend le payload, ou nil et la raison. Sans effet de bord
+  -- en cas d'échec (le nonce n'est mémorisé qu'après vérification du MAC), ce
+  -- qui permet à un multiplexeur d'essayer chaque session de groupe.
+  node.open_frame = (frame) =>
+    node.session\open frame
 
+  node.on_payload = (payload, src) =>
     if (response_types[payload.t]) and (payload.n)
       transaction = node.transactions[payload.n]
       return false unless transaction
@@ -486,6 +497,13 @@ new = (opts) ->
       reply.n = payload.n
       node\send_message src, reply
     true
+
+  node.on_datagram = (frame, src) =>
+    payload, reason = node\open_frame frame
+    if not payload
+      node.log "trame ignorée: " .. tostring(reason)
+      return false
+    node\on_payload payload, src
 
   node.bootstrap = (peers, cb) =>
     cb = cb or ->
@@ -526,25 +544,69 @@ new = (opts) ->
 
   node.loop = opts.loop
   node.session = opts.session
-  node.socks5_udp = nil
-  if opts.socks5_udp ~= nil and opts.socks5_udp ~= ""
-    ip, port = socks5udp.split_endpoint(opts.socks5_udp)
-    raw = ip and socks5udp.parse_ipv6(ip)
-    if raw
-      node.socks5_udp = "[" .. socks5udp.format_ipv6(raw) .. "]:" .. tostring(port)
-    else
-      node.socks5_udp = opts.socks5_udp
-  dispatch = (frame, src) ->
-    if node.socks5_udp
-      return unless src == node.socks5_udp
-      data, endpoint = socks5udp.unwrap frame
-      return unless data
-      node\on_datagram data, endpoint
-    else
-      node\on_datagram frame, src
-  node.handle = node.loop\add_udp(opts.bind_ip, opts.bind_port, dispatch)
+  node.socks5_udp = normalize_socks5 opts.socks5_udp
+  if opts.handle
+    -- Socket partagé avec d'autres groupes (multiplexeur) : ce n'est pas à ce
+    -- nœud de la recevoir, le multiplexeur aiguille la trame vers le bon.
+    node.handle = opts.handle
+  else
+    dispatch = (frame, src) ->
+      if node.socks5_udp
+        return unless src == node.socks5_udp
+        data, endpoint = socks5udp.unwrap frame
+        return unless data
+        node\on_datagram data, endpoint
+      else
+        node\on_datagram frame, src
+    node.handle = node.loop\add_udp(opts.bind_ip, opts.bind_port, dispatch)
   node.addr = node.handle\local_addr()
   node
+
+-- Multiplexeur : UN SEUL socket UDP pour plusieurs groupes (une PSK par
+-- groupe), les pairs des autres groupes ne connaissant que ce port. Le format
+-- filaire ne porte aucun identifiant de groupe : on essaie donc chaque session
+-- dans l'ordre, et une session à la mauvaise PSK échoue sur le MAC sans aucun
+-- effet de bord (`wire.open` ne mémorise le nonce qu'après le MAC).
+new_mux = (opts) ->
+  assert opts.loop, "loop requis"
+  mux =
+    nodes: {}
+    verbose: opts.verbose or false
+  mux.socks5_udp = normalize_socks5 opts.socks5_udp
+
+  dispatch = (frame, src) ->
+    data = frame
+    endpoint = src
+    if mux.socks5_udp
+      return unless src == mux.socks5_udp
+      data, endpoint = socks5udp.unwrap frame
+      return unless data
+    for _, node in ipairs mux.nodes
+      payload = node\open_frame data
+      if payload
+        node\on_payload payload, endpoint
+        return true
+    if mux.verbose
+      io.stderr\write "dht: trame ignorée (aucun groupe)\n"
+    false
+
+  mux.handle = opts.loop\add_udp(opts.bind_ip, opts.bind_port, dispatch)
+  mux.addr = mux.handle\local_addr()
+
+  -- Appelée en méthode (`mux:add{...}`) : le nœud est donc le second argument.
+  mux.add = (node_opts) =>
+    copied = {}
+    for key, value in pairs node_opts or {}
+      copied[key] = value
+    copied.loop = opts.loop
+    copied.handle = mux.handle
+    copied.socks5_udp = opts.socks5_udp
+    copied.verbose = opts.verbose if copied.verbose == nil
+    node = new copied
+    mux.nodes[#mux.nodes + 1] = node
+    node
+
+  mux
 
 -- Adresses à contacter au bootstrap : toutes les adresses de la config, dans
 -- l'ordre et jamais retirées, puis les contacts appris et relus de peers.json
@@ -566,4 +628,4 @@ bootstrap_addrs = (configured, saved) ->
     addrs[#addrs + 1] = addr
   addrs
 
-{ :new, :distance, :xor_closer, :closest_contacts, :common_prefix, :random_id_in_bucket, :value_expired, :accept_value, :bootstrap_addrs }
+{ :new, :new_mux, :distance, :xor_closer, :closest_contacts, :common_prefix, :random_id_in_bucket, :value_expired, :accept_value, :bootstrap_addrs }

@@ -565,4 +565,100 @@ describe("dht", function()
     assert.are.same(configured, dht.bootstrap_addrs(configured, nil))
     assert.are.same({ "[::9]:9" }, dht.bootstrap_addrs({}, { { id = id("03"), addr = "[::9]:9" } }))
   end)
+
+  it("partage un seul socket entre deux groupes", function()
+    local loop = transport.new_loop()
+    local mux = dht.new_mux { loop = loop, bind_ip = "::1", bind_port = 0 }
+    local m1 = mux:add { id = id("a0"), session = wire.new_session(string.rep("1", 32)) }
+    local m2 = mux:add { id = id("a0"), session = wire.new_session(string.rep("2", 32)) }
+    assert.are.equal(mux.addr, m1.addr)
+    assert.are.equal(mux.addr, m2.addr)
+    assert.are.equal(2, #mux.nodes)
+    loop:stop()
+  end)
+
+  it("aiguille le ping vers le seul groupe concerné", function()
+    local loop = transport.new_loop()
+    local mux = dht.new_mux { loop = loop, bind_ip = "::1", bind_port = 0 }
+    local m1 = mux:add { id = id("a0"), session = wire.new_session(string.rep("1", 32)) }
+    local m2 = mux:add { id = id("a0"), session = wire.new_session(string.rep("2", 32)) }
+    local b = dht.new { loop = loop, session = wire.new_session(string.rep("1", 32)), id = id("b0"), bind_ip = "::1", bind_port = 0 }
+    local c = dht.new { loop = loop, session = wire.new_session(string.rep("2", 32)), id = id("c0"), bind_ip = "::1", bind_port = 0 }
+    local seen = {}
+    loop:add_timer(0, function()
+      b:ping(mux.addr, function(response)
+        seen.b = response ~= nil and response.t == "pong"
+        c:ping(mux.addr, function(response2)
+          seen.c = response2 ~= nil and response2.t == "pong"
+          loop:stop()
+        end)
+      end)
+    end)
+    loop:add_timer(2, function() loop:stop() end)
+    loop:run()
+    assert.are.same({ b = true, c = true }, seen)
+    assert.is_not_nil(m1:find_contact(b.addr))
+    assert.is_nil(m1:find_contact(c.addr))
+    assert.is_not_nil(m2:find_contact(c.addr))
+    assert.is_nil(m2:find_contact(b.addr))
+  end)
+
+  it("isole le stockage entre deux groupes du même socket", function()
+    local loop = transport.new_loop()
+    local mux = dht.new_mux { loop = loop, bind_ip = "::1", bind_port = 0 }
+    mux:add { id = id("a0"), session = wire.new_session(string.rep("1", 32)) }
+    local m2 = mux:add { id = id("a0"), session = wire.new_session(string.rep("2", 32)) }
+    local b = dht.new { loop = loop, session = wire.new_session(string.rep("1", 32)), id = id("b0"), bind_ip = "::1", bind_port = 0 }
+    local c = dht.new { loop = loop, session = wire.new_session(string.rep("2", 32)), id = id("c0"), bind_ip = "::1", bind_port = 0 }
+    local key = crypto.hex_encode(crypto.blake2b "groupe")
+    local value = { kind = "rrset", seq = 1 }
+    local seen = {}
+    loop:add_timer(0, function()
+      -- C est le seul contact de G2 : il y entre en interrogeant le socket.
+      c:ping(mux.addr, function()
+        m2:put(key, value, function(count)
+          seen.put = count
+          b:find_value(mux.addr, key, function(response)
+            seen.b = response ~= nil and response.value ~= nil
+            c:get(key, function(result)
+              seen.c = result
+              loop:stop()
+            end)
+          end)
+        end)
+      end)
+    end)
+    loop:add_timer(8, function() loop:stop() end)
+    loop:run()
+    assert.are.equal(1, seen.put)
+    assert.is_false(seen.b)
+    assert.are.same(value, seen.c)
+  end)
+
+  it("ignore une trame à la mauvaise PSK", function()
+    local loop = transport.new_loop()
+    local mux = dht.new_mux { loop = loop, bind_ip = "::1", bind_port = 0 }
+    local m1 = mux:add { id = id("a0"), session = wire.new_session(string.rep("1", 32)) }
+    local m2 = mux:add { id = id("a0"), session = wire.new_session(string.rep("2", 32)) }
+    local d = dht.new { loop = loop, session = wire.new_session(string.rep("3", 32)), id = id("d0"), bind_ip = "::1", bind_port = 0 }
+    local answered = "unset"
+    local failure = nil
+    loop:add_timer(0, function()
+      d:ping(mux.addr, function(response, err)
+        answered = response
+        failure = err
+      end)
+    end)
+    loop:add_timer(5, function() loop:stop() end)
+    loop:run()
+    assert.is_nil(answered)
+    assert.are.equal("timeout", failure)
+    for _, node in ipairs { m1, m2 } do
+      for _, bucket in pairs(node.buckets) do
+        for _, contact in ipairs(bucket) do
+          assert.are_not.equal(d.id, contact.id)
+        end
+      end
+    end
+  end)
 end)
