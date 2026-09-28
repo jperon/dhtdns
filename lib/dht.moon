@@ -251,14 +251,10 @@ new = (opts) ->
   -- `node\lookup` sur un identifiant tiré au hasard dans sa plage, ce qui
   -- découvre de nouveaux pairs de cette région de l'espace d'id. Seuls les
   -- buckets 0 à 39 portent des contacts (40 = soi-même), et on ne rafraîchit
-  -- que jusqu'au premier bucket vide au-delà du plus profond : c'est le
-  -- frontier node qui essaie d'avancer le plus loin possible.
-  -- Accepté en `a:refresh(now)` comme en `node\refresh!` : l'appel en méthode
-  -- passe le nœud en premier argument.
-  node.refresh = (self, now) =>
-    now = now if type(now) == "number"
-    now = self if now == nil and type(self) == "number"
-    now = os.time! if now == nil
+  -- que jusqu'au premier bucket vide au-delà du plus profond, pour étendre la
+  -- connaissance au-delà du bucket le plus profond.
+  node.refresh = (now) =>
+    now = os.time! unless type(now) == "number"
     deepest = -1
     for index = 0, 39
       deepest = index if #node.buckets[index] > 0
