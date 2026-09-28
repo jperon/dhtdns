@@ -16,15 +16,17 @@
             cosmocc = pkgs.callPackage ./cosmocc.nix { };
           in {
             inherit cosmocc;
-            static = pkgs.callPackage ./static.nix { };
-            static-aarch64 = pkgs.callPackage ./static.nix {
-              targetPkgs = pkgs.pkgsCross.aarch64-multiplatform;
+            # Every static flavour links Lua 5.4 + dhtmod and is cross-built
+            # with `zig cc` (musl + compiler-rt from the binary cache), so no
+            # GCC cross toolchain, `pkgsCross` or `pkgsStatic` is evaluated.
+            static = pkgs.callPackage ./static.nix {
+              zigTarget = "x86_64-linux-musl";
             };
-            # Built with `zig cc` (musl for arm-linux-musleabihf), tuned for
-            # the OpenWrt ipq806x target (Krait: ARMv7-A, NEON, VFPv4). The
-            # GCC cross toolchain for armv7 is absent from the binary cache
-            # and would otherwise be rebuilt from source on every nixpkgs
-            # bump; zig ships the same musl and compiler-rt in the cache.
+            static-aarch64 = pkgs.callPackage ./static.nix {
+              zigTarget = "aarch64-linux-musl";
+            };
+            # Tuned for the OpenWrt ipq806x target (Krait: ARMv7-A, NEON,
+            # VFPv4): `arm-linux-musleabihf` with `-mcpu=cortex_a15`.
             static-armv7 = pkgs.callPackage ./static.nix {
               zigTarget = "arm-linux-musleabihf";
               zigCpu = "cortex_a15";

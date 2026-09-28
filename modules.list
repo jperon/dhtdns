@@ -1,0 +1,16 @@
+dhtdns=dhtdns.moon
+lib.config=lib/config.moon
+lib.crypto=lib/crypto.moon
+lib.dht=lib/dht.moon
+lib.dns=lib/dns.moon
+lib.fs=lib/fs.moon
+lib.net=lib/net.moon
+lib.records=lib/records.moon
+lib.resolver=lib/resolver.moon
+lib.socks5udp=lib/socks5udp.moon
+lib.store=lib/store.moon
+lib.toml=lib/toml.moon
+lib.transport=lib/transport.moon
+lib.wire=lib/wire.moon
+lib.json=lib/json.lua
+bit=cosmo/bit.lua
