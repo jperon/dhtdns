@@ -19,8 +19,7 @@
 , stdenvNoCC
 , fetchurl
 , unzip
-, luajit
-, luajitPackages
+, lua5_5
 , bash
 # "x86_64" or "aarch64".
 , arch ? "x86_64"
@@ -48,7 +47,7 @@ let
   # Common environment for every flavour.
   common = ''
     export COSMO="${cosmoccToolchain}"
-    export LUA=luajit
+    export LUA=lua
     export MOONC=moonc
   '' + lib.optionalString (luaVersion != "5.4") ''
     export LUA_VERSION="${luaVersion}"
@@ -62,7 +61,7 @@ stdenvNoCC.mkDerivation {
   version = "0.1.0";
   src = lib.cleanSource ./.;
 
-  nativeBuildInputs = [ luajit luajitPackages.moonscript bash ];
+  nativeBuildInputs = [ lua5_5 lua5_5.pkgs.moonscript bash ];
 
   dontConfigure = true;
   # The APE is self-contained: no ELF patching, no stripping.

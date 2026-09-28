@@ -104,8 +104,12 @@ Règles absolues :
   paramètres de `static.nix`.
 - `lua.a` est assemblé depuis `cosmo/third_party/lua` (mêmes fichiers que
   `cosmo/build-lua.sh`) par `zig ar`. Les outils hôte (interpréteur
-  `pkgs.lua5_4` et `moonc` de `pkgs.lua5_4.pkgs.moonscript`) ne servent qu'au
-  build, jamais liés.
+  `pkgs.lua5_5` et `moonc` de `pkgs.lua5_5.pkgs.moonscript`, aussi bien pour
+  `static.nix` que pour `cosmo.nix`) ne servent qu'au build, jamais liés :
+  ils n'exécutent que `moonc -p` et `cosmo/embed.lua`, qui produisent du
+  source Lua, donc la version de l'hôte ne change pas le binaire. Le Lua des
+  tests (devShell, `dhtmod-lua.nix`) reste `lua5_4`, celui du runtime
+  embarqué.
 - Mesuré (builds de cette étape) : x86_64 3 122 560 o, aarch64 3 253 096 o,
   armv7 2 846 860 o, chacun `--selftest` 17/17.
 

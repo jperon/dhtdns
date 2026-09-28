@@ -1,15 +1,16 @@
 # Statically linked dhtdns for Linux, built with `zig cc`.
 #
-# Unlike the historical LuaJIT + Monocypher `launcher.c` build, this links the
+# Unlike the historical Monocypher `launcher.c` build, this links the
 # same Lua 5.4 + dhtmod launcher as the Cosmopolitan APE (`cosmo/lua_dhtdns.c`
 # + `cosmo/dhtmod.c` + embedded Lua/MoonScript sources). Only the compiler,
 # its musl libc and compiler-rt come from `zig`; there is no GCC cross
-# toolchain, no `pkgsCross`/`pkgsStatic`, no LuaJIT and no Monocypher.
+# toolchain, no `pkgsCross`/`pkgsStatic` and no Monocypher.
 #
 # `zigTarget` is a `zig cc -target` triple; `zigCpu` (optional) selects the
 # target CPU, e.g. the OpenWrt ipq806x tuning (`cortex_a15`) for armv7.
-# Build tools (host Lua 5.4 interpreter, moonc) run during the build only and
-# are never linked into the binary.
+# Build tools (host Lua 5.5 interpreter, moonc) run during the build only,
+# are never linked into the binary, and only emit Lua *source* (embed.lua
+# embeds text, no bytecode), so the host version cannot change the binary.
 { lib, pkgs, zigTarget ? "x86_64-linux-musl"
 , zigCpu ? null
 , luaVersion ? "5.4"
@@ -72,7 +73,7 @@ pkgs.stdenvNoCC.mkDerivation {
   version = "0.1.0";
   src = lib.cleanSource source;
   strictDeps = true;
-  nativeBuildInputs = [ pkgs.lua5_4 pkgs.lua5_4.pkgs.moonscript zig ];
+  nativeBuildInputs = [ pkgs.lua5_5 pkgs.lua5_5.pkgs.moonscript zig ];
   dontConfigure = true;
   dontStrip = true;
   dontPatchELF = true;
@@ -91,8 +92,8 @@ pkgs.stdenvNoCC.mkDerivation {
     echo "[2/3] embedding + precompiling Lua/MoonScript modules"
     # The single embedded-module list lives at the repository root, shared
     # with cosmo/build.sh and cosmo/build-aarch64.sh (see modules.list).
-    MOONC=${pkgs.lua5_4.pkgs.moonscript}/bin/moonc \
-      ${pkgs.lua5_4}/bin/lua cosmo/embed.lua \
+    MOONC=${pkgs.lua5_5.pkgs.moonscript}/bin/moonc \
+      ${pkgs.lua5_5}/bin/lua cosmo/embed.lua \
       embedded_sources.c embedded_sources.h modules.list
 
     echo "[3/3] linking static $out/bin/dhtdns"
