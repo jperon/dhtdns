@@ -42,11 +42,50 @@ make_sockaddr = (ip, port) ->
     address[0].sin6_addr[i] = raw[i]
   address
 
-new_native_loop = ->
-  fds, timers = {}, {}
+new_timers = (now_fn) ->
+  timers = {}
   next_timer = 0
+
+  api = {}
+  api.add = (delay, callback) ->
+    next_timer += 1
+    timers[next_timer] = { deadline: now_fn! + delay, callback: callback }
+    next_timer
+
+  api.cancel = (id) ->
+    timers[id] = nil if timers[id]
+
+  api.pending = ->
+    count = 0
+    count += 1 for _ in pairs timers
+    count
+
+  api.timeout = (now_value) ->
+    timeout = -1
+    for _, timer in pairs timers
+      remaining = timer.deadline - now_value
+      return 0 if remaining <= 0
+      ms = math.ceil remaining * 1000
+      ms = 1 if ms < 1
+      timeout = ms if timeout < 0 or ms < timeout
+    timeout
+
+  api.fire_due = (now_value) ->
+    due = {}
+    for id, timer in pairs timers
+      due[#due + 1] = id if timer.deadline <= now_value
+    for _, id in ipairs due
+      timer = timers[id]
+      if timer
+        timers[id] = nil
+        timer.callback!
+  api
+
+new_native_loop = ->
+  fds = {}
   running = false
   now = -> native.clock!
+  timers = new_timers now
 
   local_addr = (handle) ->
     native.socket_local handle.fd
@@ -68,12 +107,9 @@ new_native_loop = ->
     assert result, err
     result
 
-  loop.add_timer = (delay, callback) =>
-    next_timer += 1
-    timers[next_timer] = { deadline: now() + delay, callback: callback, active: true }
-    next_timer
-
-  loop.cancel_timer = (id) => timers[id].active = false if timers[id]
+  loop.add_timer = (delay, callback) => timers.add delay, callback
+  loop.cancel_timer = (id) => timers.cancel id
+  loop.pending_timers = => timers.pending!
   loop.add_fd = (fd, events, callback) => fds[fd] = { events: events, callback: callback }
   loop.remove_fd = (fd) => fds[fd] = nil
   loop.stop = => running = false
@@ -81,25 +117,9 @@ new_native_loop = ->
     running = true
     while running
       now_value = now()
-      timeout = -1
-      for _, timer in pairs timers
-        continue unless timer.active
-        remaining = timer.deadline - now_value
-        if remaining <= 0
-          timeout = 0
-          break
-        ms = math.ceil(remaining * 1000)
-        ms = 1 if ms < 1
-        if timeout < 0 or ms < timeout
-          timeout = ms
+      timeout = timers.timeout now_value
       if timeout == 0
-        due = {}
-        for id, timer in pairs timers
-          due[#due + 1] = id if timer.active and timer.deadline <= now_value
-        for _, id in ipairs due
-          timer = timers[id]
-          timer.active = false
-          timer.callback! if timer
+        timers.fire_due now_value
       else
         items = {}
         for fd, entry in pairs fds
@@ -113,9 +133,9 @@ new_native_loop = ->
   loop
 
 new_dhtmod_loop = ->
-  fds, timers = {}, {}
-  next_timer = 0
+  fds = {}
   running = false
+  timers = new_timers -> dhtmod.now!
 
   loop = {}
   loop.add_udp = (ip, port, callback) =>
@@ -138,12 +158,9 @@ new_dhtmod_loop = ->
     assert result, err
     result
 
-  loop.add_timer = (delay, callback) =>
-    next_timer += 1
-    timers[next_timer] = { deadline: dhtmod.now! + delay, callback: callback, active: true }
-    next_timer
-
-  loop.cancel_timer = (id) => timers[id].active = false if timers[id]
+  loop.add_timer = (delay, callback) => timers.add delay, callback
+  loop.cancel_timer = (id) => timers.cancel id
+  loop.pending_timers = => timers.pending!
   loop.add_fd = (fd, events, callback) => fds[fd] = { events: events, callback: callback }
   loop.remove_fd = (fd) => fds[fd] = nil
   loop.stop = => running = false
@@ -151,25 +168,9 @@ new_dhtmod_loop = ->
     running = true
     while running
       now_value = dhtmod.now!
-      timeout = -1
-      for _, timer in pairs timers
-        continue unless timer.active
-        remaining = timer.deadline - now_value
-        if remaining <= 0
-          timeout = 0
-          break
-        ms = math.ceil remaining * 1000
-        ms = 1 if ms < 1
-        if timeout < 0 or ms < timeout
-          timeout = ms
+      timeout = timers.timeout now_value
       if timeout == 0
-        due = {}
-        for id, timer in pairs timers
-          due[#due + 1] = id if timer.active and timer.deadline <= now_value
-        for _, id in ipairs due
-          timer = timers[id]
-          timer.active = false
-          timer.callback! if timer
+        timers.fire_due now_value
         continue
       items = {}
       for fd in pairs fds
@@ -184,10 +185,10 @@ new_dhtmod_loop = ->
   loop
 
 new_ffi_loop = ->
-  fds, timers = {}, {}
-  next_timer = 0
+  fds = {}
   running = false
   recv_buf = ffi.new "unsigned char[65536]"
+  timers = new_timers now
 
   local_addr = (handle) ->
     address = ffi.new "struct sockaddr_in6[1]"
@@ -230,12 +231,9 @@ new_ffi_loop = ->
     bytes = ffi.string(data, #data)
     ffi.C.sendto(handle.fd, bytes, #bytes, 0, sockaddr, ffi.sizeof("struct sockaddr_in6"))
 
-  loop.add_timer = (delay, callback) =>
-    next_timer += 1
-    timers[next_timer] = { deadline: now() + delay, callback: callback, active: true }
-    next_timer
-
-  loop.cancel_timer = (id) => timers[id].active = false if timers[id]
+  loop.add_timer = (delay, callback) => timers.add delay, callback
+  loop.cancel_timer = (id) => timers.cancel id
+  loop.pending_timers = => timers.pending!
   loop.add_fd = (fd, events, callback) => fds[fd] = { events: events, callback: callback }
   loop.remove_fd = (fd) => fds[fd] = nil
   loop.stop = => running = false
@@ -243,25 +241,9 @@ new_ffi_loop = ->
     running = true
     while running
       now_value = now()
-      timeout = -1
-      for _, timer in pairs timers
-        continue unless timer.active
-        remaining = timer.deadline - now_value
-        if remaining <= 0
-          timeout = 0
-          break
-        ms = math.ceil(remaining * 1000)
-        ms = 1 if ms < 1
-        if timeout < 0 or ms < timeout
-          timeout = ms
+      timeout = timers.timeout now_value
       if timeout == 0
-        due = {}
-        for id, timer in pairs timers
-          due[#due + 1] = id if timer.active and timer.deadline <= now_value
-        for _, id in ipairs due
-          timer = timers[id]
-          timer.active = false
-          timer.callback! if timer
+        timers.fire_due now_value
         continue
       items = {}
       for fd, entry in pairs fds
