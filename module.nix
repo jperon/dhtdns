@@ -3,6 +3,31 @@
 let
   cfg = config.services.dhtdns;
   pskPath = "/var/lib/dhtdns/psk";
+  # Groupe principal + groupes supplémentaires : c'est cette liste qui alimente
+  # les assertions (zones et fichiers de PSK distincts). Le groupe principal
+  # reste décrit par `zone` / `pskFile` / `peers`.
+  allGroups = [ { zone = cfg.zone; pskFile = cfg.pskFile; } ]
+    ++ map (g: { zone = g.zone; pskFile = g.pskFile; }) cfg.extraGroups;
+  # Une zone identique rendrait l'aiguillage DNS ambigu, et deux groupes
+  # partageant le même fichier de PSK appartiendraient de fait au même
+  # groupe (`lib/config.moon` refuse les deux).
+  distinct = (xs: builtins.length (lib.unique xs) == builtins.length xs);
+  # Avec `[[groups]]`, la zone est portée par le groupe : `dns.zone` est alors
+  # exclusif de cette forme et n'est donc pas écrit.
+  multi = cfg.extraGroups != [ ];
+  # Une entrée de `[[groups]]`.
+  groupEntry = (g: { zone = g.zone; psk_file = g.pskFile; peers = g.peers; });
+  # Forme historique : un seul groupe, décrit par `[group]` + `[dns] zone`.
+  # Rien n'est ajouté ni retiré tant qu'aucun groupe supplémentaire n'est
+  # déclaré : la config générée reste identique (même chemin de store).
+  # Forme `[[groups]]` : une zone et une PSK par groupe, le groupe principal en
+  # premier.
+  groupAttrs =
+    if multi then
+      { groups = map groupEntry ([ { zone = cfg.zone; pskFile = cfg.pskFile; peers = cfg.peers; } ]
+          ++ cfg.extraGroups); }
+    else
+      { group = { peers = cfg.peers; psk_file = cfg.pskFile; }; };
   # La clé `hosts` est absente si la liste est vide : `pkgs.formats.toml`
   # émettrait sinon `hosts = [ ]`, ce qui changerait la config générée par les
   # configurations existantes.
@@ -16,8 +41,8 @@ let
         state_dir = "/var/lib/dhtdns";
         id_file = "/var/lib/dhtdns/node.id";
       };
-      group = { peers = cfg.peers; psk_file = cfg.pskFile; };
-      dns = { listen = cfg.dnsListen; port = cfg.dnsPort; zone = cfg.zone; ttl = cfg.ttl; };
+      dns = { listen = cfg.dnsListen; port = cfg.dnsPort; ttl = cfg.ttl; }
+        // lib.optionalAttrs (!multi) { zone = cfg.zone; };
       host = { name = cfg.hostName; };
       services = lib.filter (s: s.name != "") (lib.map (s: lib.optionalAttrs (s.target != "") { target = s.target; }
         // lib.optionalAttrs (s.instance != "") { instance = s.instance; }
@@ -27,7 +52,8 @@ let
       hosts = lib.map (h: { name = h.name; }
         // lib.optionalAttrs (h.address != "") { address = h.address; }
         // lib.optionalAttrs (h.address4 != "") { address4 = h.address4; }) cfg.hosts;
-    };
+    }
+    // groupAttrs;
   configFile = (pkgs.formats.toml { }).generate "dhtdns-config.toml" configAttrs;
 in {
   options.services.dhtdns = {
@@ -77,6 +103,30 @@ in {
     listen = lib.mkOption { type = lib.types.str; default = "::"; };
     port = lib.mkOption { type = lib.types.port; default = 5354; };
     peers = lib.mkOption { type = lib.types.listOf lib.types.str; default = [ ]; };
+    extraGroups = lib.mkOption {
+      type = lib.types.listOf (lib.types.submodule { options = {
+        zone = lib.mkOption { type = lib.types.str; };
+        pskFile = lib.mkOption { type = lib.types.str; };
+        peers = lib.mkOption { type = lib.types.listOf lib.types.str; default = [ ]; };
+      }; });
+      default = [ ];
+      example = lib.literalExpression ''[ { zone = "famille"; pskFile = "/var/lib/dhtdns/psk-famille"; peers = [ "[fd00::42]:5354" ]; } ]'';
+      description = ''
+        Groupes supplémentaires auxquels ce nœud appartient, en plus du groupe
+        principal (qui reste décrit par `zone`, `pskFile` et `peers`). Dès que
+        cette liste est non vide, la configuration générée prend la forme
+        `[[groups]]` : le groupe principal y est repris en premier, et ni
+        `[group]` ni `[dns] zone` ne sont écrits. Tous les groupes partagent le
+        même port et le même service DNS local, qui sert toutes les zones.
+
+        Comme un groupe qu'on rejoint possède déjà sa clé, aucune PSK n'est
+        générée au démarrage pour un groupe supplémentaire : `pskFile` doit
+        désigner un fichier contenant une PSK hexadécimale de 32 octets,
+        lisible par l'utilisateur `dhtdns` (propriétaire `root:dhtdns`, mode
+        0640). Deux groupes — principal compris — ne peuvent avoir ni la même
+        zone ni le même `pskFile`.
+      '';
+    };
     pskFile = lib.mkOption { type = lib.types.str; default = pskPath; };
     zone = lib.mkOption { type = lib.types.str; default = "y"; };
     ttl = lib.mkOption { type = lib.types.ints.positive; default = 300; };
@@ -230,6 +280,14 @@ in {
       {
         assertion = lib.all (h: h.address != "" || h.address4 != "") cfg.hosts;
         message = "chaque entrée services.dhtdns.hosts requiert address (IPv6) ou address4 (IPv4).";
+      }
+      {
+        assertion = distinct (map (g: g.zone) allGroups);
+        message = "chaque zone de services.dhtdns (zone, extraGroups[].zone) doit être distincte : deux groupes de même zone rendent l'aiguillage DNS ambigu.";
+      }
+      {
+        assertion = distinct (map (g: g.pskFile) allGroups);
+        message = "chaque services.dhtdns.pskFile (extraGroups[].pskFile compris) doit être distinct : deux groupes partageant la même PSK appartiendraient au même groupe.";
       }
     ];
   };
