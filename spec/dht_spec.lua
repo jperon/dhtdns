@@ -266,6 +266,96 @@ describe("dht", function()
     assert.are.equal("timeout", result)
   end)
 
+  it("parcourt aussi le bucket 0", function()
+    -- `node.buckets` est indexé de 0 à 160 : un parcours par `ipairs`
+    -- sauterait le bucket 0, soit la majorité des pairs (common_prefix = 0).
+    local loop = transport.new_loop()
+    local session = wire.new_session(string.rep("b", 32))
+    local node = dht.new { loop = loop, session = session, id = id("00"), bind_ip = "::1", bind_port = 0 }
+    local far = id("10")
+    assert.is_true(node:add_contact(far, "a"))
+    assert.are.equal(1, node:stats().contacts)
+    assert.is_true(node:add_contact(far, "b"))
+    assert.are.equal(1, node:stats().contacts)
+    assert.is_true(node:note_failure(far))
+    assert.are.equal(1, node:stats().contacts)
+    assert.is_true(node:note_success(far))
+    local contacts = node:contacts()
+    assert.are.equal(1, #contacts)
+    assert.are.equal(far, contacts[1].id)
+    loop:stop()
+  end)
+
+  it("épingle un pair de la configuration et le protège", function()
+    local loop = transport.new_loop()
+    local session = wire.new_session(string.rep("e", 32))
+    local node = dht.new { loop = loop, session = session, id = id("00"), bind_ip = "::1", bind_port = 0, k = 2 }
+    local pinned_id = id("05")
+    local first = id("01")
+    local second = id("02")
+    assert.is_true(node:add_contact(first, "first"))
+    assert.is_true(node:add_contact(second, "second"))
+    assert.is_false(node:add_contact(pinned_id, "pinned"))
+    -- Épinglé : entre malgré le bucket plein.
+    node.pinned[pinned_id] = true
+    assert.is_true(node:add_contact(pinned_id, "pinned"))
+    assert.are.equal(3, node:stats().contacts)
+    local live = 0
+    for _, contact in ipairs(node:closest(id("00"), 8)) do
+      if contact.id == pinned_id then live = live + 1 end
+    end
+    assert.are.equal(1, live)
+    -- Jamais remplacé dans un bucket plein, même avec 3 échecs.
+    for _, bucket in pairs(node.buckets) do
+      for _, contact in ipairs(bucket) do
+        contact.failures = 3
+      end
+    end
+    node.pinned[id("06")] = true
+    assert.is_true(node:add_contact(pinned_id, "pinned2"))
+    for _, bucket in pairs(node.buckets) do
+      for _, contact in ipairs(bucket) do
+        if contact.id == pinned_id then
+          assert.are.equal("pinned2", contact.addr)
+          assert.is_true(contact.pinned)
+        end
+      end
+    end
+    -- Survit au tick, mais n'est pas interrogé par `closest` une fois mort.
+    node:tick()
+    local found = false
+    for _, bucket in pairs(node.buckets) do
+      for _, contact in ipairs(bucket) do
+        if contact.id == pinned_id then found = true end
+      end
+    end
+    assert.is_true(found)
+    assert.are.equal(0, #node:closest(id("00"), 8))
+    -- Un `note_success` ressuscite l'épinglé revenu.
+    assert.is_true(node:note_success(pinned_id))
+    assert.are.equal(1, #node:closest(id("00"), 8))
+    loop:stop()
+  end)
+
+  it("épingle et découvre les pairs via un bootstrap réel", function()
+    local loop = transport.new_loop()
+    local session = wire.new_session(string.rep("r", 32))
+    local a = dht.new { loop = loop, session = session, id = id("a0"), bind_ip = "::1", bind_port = 0 }
+    local b = dht.new { loop = loop, session = session, id = id("b0"), bind_ip = "::1", bind_port = 0 }
+    local c = dht.new { loop = loop, session = session, id = id("c0"), bind_ip = "::1", bind_port = 0 }
+    assert.is_true(b:add_contact(c.id, c.addr))
+    a:set_configured({ b.addr })
+    a:bootstrap({ b.addr }, function() loop:stop() end)
+    loop:add_timer(5, function() loop:stop() end)
+    loop:run()
+    assert.is_true(a.pinned[b.id])
+    local knows_c = false
+    for _, contact in ipairs(a:contacts()) do
+      if contact.id == c.id then knows_c = true end
+    end
+    assert.is_true(knows_c)
+  end)
+
   it("expose les contacts persistables", function()
     local loop = transport.new_loop()
     local session = wire.new_session(string.rep("p", 32))

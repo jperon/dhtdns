@@ -98,14 +98,26 @@ new = (opts) ->
     transactions: {}
     next_tx: 0
     closed: false
+    configured: {}
+    pinned: {}
   for i = 0, 160
     node.buckets[i] = {}
 
   node.log = (message) ->
     io.stderr\write "dht: " .. message .. "\n" if node.verbose
 
+  -- Adresses de la configuration : leur réponse de `ping` épingle le contact.
+  node.set_configured = (addrs) =>
+    for _, addr in ipairs(addrs or {})
+      node.configured[addr] = true if type(addr) == "string" and addr ~= ""
+    true
+
+  -- `node.buckets` est indexé de 0 à 160 (`ipairs` commencerait à 1 et
+  -- sauterait le bucket 0, soit la majorité des pairs) : on parcourt donc
+  -- explicitement les 161 index.
   node.note_failure = (id) =>
-    for _, bucket in ipairs node.buckets
+    for index = 0, 160
+      bucket = node.buckets[index]
       for _, contact in ipairs bucket
         if contact.id == id or contact.addr == id
           contact.failures += 1
@@ -113,7 +125,8 @@ new = (opts) ->
     false
 
   node.note_success = (id) =>
-    for _, bucket in ipairs node.buckets
+    for index = 0, 160
+      bucket = node.buckets[index]
       for _, contact in ipairs bucket
         if contact.id == id
           contact.failures = 0
@@ -126,26 +139,35 @@ new = (opts) ->
     if id == node.id
       return false
     index = common_prefix node.id, id
-    for _, bucket in ipairs node.buckets
+    for slot = 0, 160
+      bucket = node.buckets[slot]
       for position, contact in ipairs bucket
         if contact.id == id
           contact.addr = addr
           contact.last_seen = os.time!
+          contact.pinned = true if node.pinned[id]
           return true
+    -- Un id épinglé (pair de la configuration) entre toujours, même quand le
+    -- bucket est plein : c'est lui qui évite la scission du groupe en deux
+    -- DHT disjoints. Le bucket peut alors dépasser `node.k`.
+    pinned = node.pinned[id] == true
     bucket = node.buckets[index]
-    if #bucket < node.k
-      table.insert bucket, { id: id, addr: addr, failures: 0, last_seen: os.time!, tx: nil }
+    if #bucket < node.k or pinned
+      table.insert bucket, { id: id, addr: addr, failures: 0, last_seen: os.time!, tx: nil, pinned: pinned }
       return true
     for position, contact in ipairs bucket
-      if contact.failures >= 3
-        bucket[position] = { id: id, addr: addr, failures: 0, last_seen: os.time!, tx: nil }
+      if contact.failures >= 3 and not contact.pinned
+        bucket[position] = { id: id, addr: addr, failures: 0, last_seen: os.time!, tx: nil, pinned: pinned }
         return true
     false
 
   node.closest = (key_hex, count) =>
+    -- Les contacts en échec sont écartés, épinglés ou non : un pair épinglé
+    -- mort resterait sinon interrogé à chaque lookup.
     contacts = {}
     for _, bucket in pairs node.buckets
       for _, contact in ipairs bucket
+        continue if contact.failures >= 3
         contacts[#contacts + 1] = contact
     closest_contacts contacts, key_hex, count
 
@@ -153,7 +175,9 @@ new = (opts) ->
     for index, bucket in pairs node.buckets
       kept = {}
       for _, contact in ipairs bucket
-        table.insert kept, contact if contact.failures < 3
+        -- Un contact épinglé n'est jamais retiré, même mort : le tick le
+        -- garderait utile pour éviter la scission du groupe.
+        table.insert kept, contact if contact.failures < 3 or contact.pinned
       node.buckets[index] = kept
     now = os.time!
     for key, value in pairs node.storage
@@ -163,7 +187,8 @@ new = (opts) ->
   -- Contacts persistables : on écarte ceux qui ont échoué trois fois.
   node.contacts = =>
     contacts = {}
-    for _, bucket in ipairs node.buckets
+    for index = 0, 160
+      bucket = node.buckets[index]
       for _, contact in ipairs bucket
         continue if contact.failures >= 3
         contacts[#contacts + 1] = { id: contact.id, addr: contact.addr }
@@ -389,13 +414,29 @@ new = (opts) ->
         node.loop\cancel_timer watchdog if watchdog
         cb remaining
     for _, addr in ipairs peers
-      node\ping addr, (err) ->
-        if err
+      -- Le callback d'une requête reçoit (response, err) : le `find_node`
+      -- part donc sur SUCCÈS du ping, et c'est l'échec qui ne fait que
+      -- décrémenter. L'inverse n'atteignait que les pairs muets.
+      node\ping addr, (response, err) ->
+        if err or not response
           remaining -= 1
-        else
-          node\find_node addr, node.id, ->
-            remaining -= 1
-        finish! if remaining == 0
+          finish! if remaining == 0
+          return
+        -- Adresse de la configuration : on épingle l'id appris dans la
+        -- réponse (la forme texte peut différer de celle de `src`).
+        if node.configured[addr] and valid_id response.id
+          node.pinned[response.id] = true
+          -- Le contact correspondant a déjà été ajouté par `on_datagram`
+          -- avant le callback ; on le marque épinglé.
+          for index = 0, 160
+            for _, contact in ipairs(node.buckets[index])
+              contact.pinned = true if contact.id == response.id
+        node\find_node addr, node.id, (nodes_response) ->
+          if nodes_response
+            for _, entry in ipairs(nodes_response.nodes or {})
+              node\add_contact entry.id, entry.addr
+          remaining -= 1
+          finish! if remaining == 0
     watchdog = node.loop\add_timer 5, -> finish!
 
   node.loop = opts.loop

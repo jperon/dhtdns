@@ -187,6 +187,7 @@ resolve = ->
     name\sub 1, #name - #zone_suffix
   else
     name
+  node\set_configured cfg.group.peers
   node\bootstrap cfg.group.peers, ->
     node\get records.key(relative), (value) ->
       if value
@@ -353,6 +354,7 @@ main = ->
   -- publication. Un pair-contact appris par un `ping` entrant ne prouve pas
   -- que notre dernière publication est partie : on s'en sert pour republicer.
   publish_state = { reached: 0 }
+  node\set_configured cfg.group.peers
   peers_path = cfg.node.state_dir .. "/peers.json"
   saved = peers.load peers_path
   bootstrap_addrs = dht.bootstrap_addrs cfg.group.peers, saved
@@ -372,21 +374,31 @@ main = ->
   -- explicite, comme `republish`.
   --   - aucun contact : le réseau n'était pas prêt au démarrage, on relance le
   --     bootstrap (portable, VM) ;
+  --   - table clairsemée (moins de `node.k` contacts) : on rejoue le bootstrap
+  --     large, contacts appris compris ;
+  --   - table pleine : une fois sur cinq, on rejoue le bootstrap des SEULS
+  --     pairs de la configuration, pour les recontacter et les ré-épingler —
+  --     sans quoi ils seraient évincés par les contacts appris et le groupe
+  --     se scinderait en deux DHT disjoints ;
   --   - contacts mais dernière publication à 0 nœud atteint (le seul contact
   --     peut venir d'un `ping` entrant, et notre `put` n'est parti nulle
-  --     part) : on republie sur-le-champ.
+  --     part) : on republie sur-le-champ, quand ce tick ne relance rien.
   tick = nil
+  tick_count = 0
   tick = =>
     node\tick!
-    if #bootstrap_addrs > 0
-      if node\stats!.contacts == 0
-        node\bootstrap bootstrap_addrs, -> publish node, store_obj, cfg, id, publish_state
-      else if publish_state.reached == 0
-        publish node, store_obj, cfg, id, publish_state
+    tick_count += 1
+    if #bootstrap_addrs > 0 and node\stats!.contacts < node.k
+      node\bootstrap bootstrap_addrs, -> publish node, store_obj, cfg, id, publish_state
+    else if #cfg.group.peers > 0 and tick_count % 5 == 0
+      node\bootstrap cfg.group.peers, ->
+    else if publish_state.reached == 0
+      publish node, store_obj, cfg, id, publish_state
     loop\add_timer 60, tick
   loop\add_timer 60, tick
-  -- Sauvegarde périodique de l\'état : entrepôt puis table de routage. Ré-armée
-  -- explicitement, `loop\add_timer` n\'étant pas récursif. On n\'écrit peers.json
+  loop\add_timer 60, tick
+  -- Sauvegarde périodique de l'état : entrepôt puis table de routage. Ré-armée
+  -- explicitement, `loop:add_timer` n'étant pas récursif. On n'écrit peers.json
   -- que si la table de routage est non vide : une liste vide ne doit pas
   -- écraser une bonne liste lorsque le réseau est tombé.
   save_state = nil
