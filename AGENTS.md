@@ -75,6 +75,20 @@ Règles absolues :
   `nix flake update dhtdns` dans `/etc/nixos` : l'input `path:` est épinglé par
   `narHash`, et sans repin l'ancien paquet est réutilisé silencieusement.
 
+## Build statique armv7 (zig cc)
+
+- `static-armv7` ne passe pas par `pkgsCross.armv7l-hf-multiplatform` : son
+  `pkgsStatic.stdenv.cc` est absent du binaire cache et se recompile depuis
+  les sources (GCC + musl) à chaque mise à jour de nixpkgs. Il utilise `zig cc`
+  (`-target arm-linux-musleabihf -mcpu=cortex_a15`, réglage OpenWrt ipq806x),
+  `zig` et sa musl étant en cache.
+- `static.nix` accepte `zigTarget`/`zigCpu` ; LuaJIT y est rebâti depuis
+  `pkgs.luajit.src` (même version) avec `HOST_CC="zig cc -target x86-linux-musl"`
+  (buildvm 32 bits), et un shim `__aeabi_l2d`→`__floatdidf` est ajouté à
+  `libluajit.a` (compiler-rt ne fournit que les noms EABI). L'unwind externe
+  est désactivé (`-DLUAJIT_NO_UNWIND`) faute de `__gnu_unwind_frame` dans
+  libunwind/zig.
+
 ## APE et systemd
 
 - Un APE ne s'exécute pas via `execve` direct par systemd sans `binfmt_misc`.
@@ -110,7 +124,8 @@ Règles absolues :
 - `nix build .#static` — binaire statique musl x86_64.
 - `nix build .#static-aarch64` — binaire statique musl aarch64 (sortie
   définie seulement sur `x86_64-linux`, cf. `flake.nix`).
-- `nix build .#static-armv7` — binaire statique musl ARMv7 hard-float (sortie définie seulement sur `x86_64-linux`).
+- `nix build .#static-armv7` — binaire statique musl ARMv7 hard-float via
+  `zig cc` (sortie définie seulement sur `x86_64-linux`).
 - `cosmo/build.sh` — construire `dhtdns.com` hors Nix.
 - `cosmo/two-nodes.sh` — test de bout en bout à deux nœuds.
 - `nix flake update dhtdns` — (exécuter dans `/etc/nixos`) repinner l'input
