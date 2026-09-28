@@ -62,4 +62,54 @@ describe("transport", function()
     loop:run()
     assert.are.equal(2, count)
   end)
+
+  it("exécute 1000 timers et vide la table", function()
+    local loop = transport.new_loop()
+    local count = 0
+    for _ = 1, 1000 do
+      loop:add_timer(0, function() count = count + 1 end)
+    end
+    loop:add_timer(0, function() loop:stop() end)
+    loop:run()
+    assert.are.equal(1000, count)
+    assert.are.equal(0, loop:pending_timers())
+  end)
+
+  it("retire les timers annulés de la table", function()
+    local loop = transport.new_loop()
+    local fired = false
+    for _ = 1, 1000 do
+      local id = loop:add_timer(10, function() fired = true end)
+      loop:cancel_timer(id)
+    end
+    assert.are.equal(0, loop:pending_timers())
+    loop:add_timer(0, function() loop:stop() end)
+    loop:run()
+    assert.is_false(fired)
+  end)
+
+  it("exécute un timer réarmé depuis un callback", function()
+    local loop = transport.new_loop()
+    local rearmed_ran = false
+    loop:add_timer(0, function()
+      loop:add_timer(0, function()
+        rearmed_ran = true
+        loop:stop()
+      end)
+    end)
+    loop:run()
+    assert.is_true(rearmed_ran)
+    assert.are.equal(0, loop:pending_timers())
+  end)
+
+  it("ignore l'annulation d'un timer échu ou inconnu", function()
+    local loop = transport.new_loop()
+    local fired = loop:add_timer(0, function() end)
+    loop:add_timer(0, function() loop:stop() end)
+    loop:run()
+    assert.has_no.errors(function()
+      loop:cancel_timer(fired)
+      loop:cancel_timer(123456)
+    end)
+  end)
 end)
