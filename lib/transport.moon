@@ -284,4 +284,6 @@ new_loop = ->
   return new_native_loop! if native
   new_ffi_loop!
 
-return { parse_addr: parse_addr, new_loop: new_loop }
+backend = if dhtmod then "dhtmod" elseif native then "native" else "ffi"
+
+return { parse_addr: parse_addr, new_loop: new_loop, backend: backend }

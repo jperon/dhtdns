@@ -301,7 +301,27 @@ selftest = ->
         check "UDP sendto/recvfrom 127.0.0.1", received4 == "selftest-udp4", tostring received4
       dhtmod.close fd4
   else
-    check "socket UDP + bind ::1", false, "dhtmod absent (binaire Cosmo requis)"
+    backend = transport.backend or "inconnu"
+    loop = transport.new_loop!
+    received = nil
+    on_udp = (data, source) ->
+      received = data
+      loop\stop!
+    bound, handle = pcall -> loop\add_udp "::1", 0, on_udp
+    check "socket UDP + bind ::1 (transport)", bound == true, (if bound then nil else tostring handle)
+    if bound
+      address = handle.local_addr!
+      check "adresse locale ::1 (transport)", type(address) == "string" and address\match("^%[::1%]:%d+$") != nil, tostring address
+      if type(address) == "string"
+        loop\sendto handle, "selftest-udp", address
+      loop\add_timer 0.5, -> loop\stop!
+      loop\run!
+      check "UDP sendto/recvfrom ::1 (transport)", received == "selftest-udp", tostring received
+    loop2 = transport.new_loop!
+    bound2, handle2 = pcall -> loop2\add_udp "::", 0, (data, source) ->
+    check "socket UDP + bind :: (transport)", bound2 == true, (if bound2 then nil else tostring handle2)
+    io.write "  [ -- ] ChaCha20/Poly1305 RFC 8439 — non applicable (backend " .. backend .. ")\n"
+    io.write "  [ -- ] sockets IPv4 127.0.0.1 — non applicable (backend " .. backend .. ")\n"
 
   -- Drapeaux de la réponse DNS : bit.bor doit être variadique, sinon le bit RA
   -- (0x0080) et le RCODE (3) sont perdus sous Cosmo (0x8400 au lieu de 0x8483).
