@@ -1,11 +1,10 @@
--- json.lua — codec JSON embarqué pour Cosmo, en remplacement de dkjson.
+-- json.lua — codec JSON du projet, commun à tous les builds (LuaJIT et Cosmo).
 --
--- API volontairement compatible avec celle utilisée par lib/wire.moon et
--- lib/store.moon :
+-- API compatible avec celle utilisée par lib/wire.moon et lib/store.moon :
 --   encode(v)        -> string | nil, err
 --   decode(s[, pos]) -> value, nextpos | nil, pos, err
--- Le troisième retour de decode est le message d'erreur (comme dkjson), ce qui
--- permet à wire.moon/store.moon de faire `value, _, err = json.decode(s)`.
+-- Le troisième retour de decode est le message d'erreur, ce qui permet à
+-- wire.moon/store.moon de faire `value, _, err = json.decode(s)`.
 local M = {}
 
 local escape_map = {
@@ -19,7 +18,7 @@ local function escape_string(s)
   end) .. '"'
 end
 
--- Vide = objet (comme dkjson), pas tableau.
+-- Vide = objet, pas tableau.
 local function is_array(t)
   local n = 0
   for k in pairs(t) do

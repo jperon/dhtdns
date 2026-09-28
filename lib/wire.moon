@@ -1,8 +1,6 @@
 crypto = require "lib.crypto"
--- dkjson sous LuaJIT ; sous Cosmo, l'APE embarque cosmo/json.lua sous le nom
--- "json" (API encode/decode compatible, dont le 3e retour d'erreur).
-json_ok, json = pcall require, "dkjson"
-json = require "json" unless json_ok
+-- Codec JSON du projet (lib/json.lua), commun à tous les builds.
+json = require "lib.json"
 
 magic = "DDNS"
 version = "\1"

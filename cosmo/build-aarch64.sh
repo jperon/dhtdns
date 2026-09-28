@@ -60,7 +60,7 @@ lib.store=lib/store.moon
 lib.toml=lib/toml.moon
 lib.transport=lib/transport.moon
 lib.wire=lib/wire.moon
-json=cosmo/json.lua
+lib.json=lib/json.lua
 bit=cosmo/bit.lua
 "
 for entry in $modules; do
