@@ -24,6 +24,8 @@
 , bash
 # "x86_64" or "aarch64".
 , arch ? "x86_64"
+# Vendored Lua version: 5.4 (default, unchanged) or 5.5.
+, luaVersion ? "5.4"
 # Merge an x86_64 and an aarch64 build into a single fat APE.
 , fat ? false
 # Pinned Cosmopolitan toolchain (see cosmocc.nix); override to test another.
@@ -48,6 +50,8 @@ let
     export COSMO="${cosmoccToolchain}"
     export LUA=luajit
     export MOONC=moonc
+  '' + lib.optionalString (luaVersion != "5.4") ''
+    export LUA_VERSION="${luaVersion}"
   '';
 in
 stdenvNoCC.mkDerivation {
