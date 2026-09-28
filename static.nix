@@ -90,7 +90,10 @@ if zigTarget != null then
   let
     zig = pkgs.zig;
     isArm = lib.hasPrefix "arm" zigTarget;
-    cc = "${zig}/bin/zig cc -target ${zigTarget} -mcpu=${zigCpu}";
+    # `zig cc` defaults to Debug: -O0 *plus the UBSan runtime*. Force an
+    # optimised, sanitizer-free build everywhere zig compiles (launcher,
+    # embedded_sources, Monocypher), matching the GCC branch's -O2.
+    cc = "${zig}/bin/zig cc -target ${zigTarget} -mcpu=${zigCpu} -O2 -fno-sanitize=undefined";
     hostCc = "${zig}/bin/zig cc -target x86-linux-musl";
     zigCache = ''
       export ZIG_GLOBAL_CACHE_DIR=$TMPDIR/zig-global-cache
