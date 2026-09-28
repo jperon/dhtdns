@@ -3,7 +3,7 @@
 # `static.nix`/`cosmo.nix` link `cosmo/dhtmod.c` statically into the dhtdns
 # binary; this derivation builds the exact same source as a loadable module
 # against the host `lua5_4`, so the test suite (`nix develop -c busted spec`)
-# exercises the dhtmod backend instead of the retired LuaJIT/ffi one.
+# exercises the same dhtmod backend as the shipped binaries.
 { lib, stdenv, lua5_4, source ? ./. }:
 
 stdenv.mkDerivation {

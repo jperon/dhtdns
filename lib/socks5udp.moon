@@ -1,5 +1,5 @@
--- Encapsulation SOCKS5 UDP (RFC 1928 §7), en pur Lua et sans FFI : le module
--- est partagé par les deux backends (LuaJIT et Cosmo). En mode passerelle, la
+-- Encapsulation SOCKS5 UDP (RFC 1928 §7), en pur Lua : le module est partagé
+-- par tous les builds (statiques zig et APE Cosmo). En mode passerelle, la
 -- socket DHT encapsule chaque datagramme vers une adresse locale, qui l'émet
 -- sur le maillage et renvoie les réponses dans le même format, l'en-tête
 -- portant l'adresse et le port SOURCE du pair.

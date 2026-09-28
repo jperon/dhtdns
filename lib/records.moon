@@ -1,9 +1,5 @@
-ffi_ok, ffi = pcall require, "ffi"
-dhtmod = require "dhtmod" unless ffi_ok
-native = _G.DHTDNS_EMBEDDED_LIBC
+dhtmod = require "dhtmod"
 crypto = require "lib.crypto"
-if ffi_ok
-  ffi.cdef [[ int inet_pton(int af, const char *src, void *dst); ]]
 
 u16 = (n) -> string.char math.floor(n / 256) % 256, n % 256
 u32 = (n) -> string.char math.floor(n / 16777216) % 256, math.floor(n / 65536) % 256, math.floor(n / 256) % 256, n % 256
@@ -14,17 +10,9 @@ u32 = (n) -> string.char math.floor(n / 16777216) % 256, math.floor(n / 65536) %
 FORMAT_VERSION = 2
 key = (relative) -> crypto.hex_encode crypto.blake2b ("v2:" .. string.lower relative)
 encode_aaaa = (address) ->
-  if dhtmod
-    out = dhtmod.inet_pton 10, address
-    assert out, "adresse IPv6 invalide"
-    return out
-  if native
-    out = native.inet_pton 10, address
-    assert out, "adresse IPv6 invalide"
-    return out
-  out = ffi.new "unsigned char[16]"
-  assert ffi.C.inet_pton(10, address, out) == 1, "adresse IPv6 invalide"
-  ffi.string out, 16
+  out = dhtmod.inet_pton 10, address
+  assert out, "adresse IPv6 invalide"
+  out
 -- IPv4 : pur Lua, aucune primitive native (une imprimante peut être hors
 -- Yggdrasil, l'encodage n'a rien à voir avec le réseau).
 encode_a = (address) ->

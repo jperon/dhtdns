@@ -11,10 +11,8 @@ vérifiables : n'écris aucune règle sans preuve dans le dépôt.
 - Travailler dans `/home/jacques/programmes/net/dhtdns`.
 - Garder le périmètre : ne modifier que les fichiers nécessaires à la demande
   en cours.
-- Compiler avec `moonc`, viser le backend `dhtmod` sous Lua 5.4 (`.#default`,
-  `.#static`, `.#static-aarch64`, `.#static-armv7`, `.#cosmo`). Le backend
-  `ffi`/LuaJIT n'est plus utilisé par aucun build ; il ne subsiste que des
-  branches mortes dans `lib/*.moon`, en cours de suppression.
+- Compiler avec `moonc`, viser le backend unique `dhtmod` sous Lua 5.4
+  (`.#default`, `.#static`, `.#static-aarch64`, `.#static-armv7`, `.#cosmo`).
 - Ne pas inventer de fait : si une information n'est pas vérifiable dans le
   dépôt, ne pas coder et le signaler.
 
@@ -43,23 +41,20 @@ Règles absolues :
   fichier est bon : une erreur de syntaxe MoonScript ne se voit qu'à la
   compilation/exécution, pas à la relecture.
 
-## Deux backends natifs
+## Backend natif
 
-- `lib/*.moon` choisissent au chargement `ffi` (backend historique LuaJIT,
-  plus utilisé par aucun build) ou le module C `dhtmod` (Lua 5.4 : `.#default`
-  et builds statiques zig / APE Cosmo).
-- Ajouter toute primitive native nouvelle dans le backend `dhtmod` sous le
-  même nom que la primitive ffi équivalente.
+- `lib/*.moon` chargent le module C `dhtmod` (Lua 5.4 : `.#default` et builds
+  statiques zig / APE Cosmo) ; c'est le seul backend.
+- Ajouter toute primitive native nouvelle dans `dhtmod`.
 - Ne pas utiliser `jit.*` : indisponible sous Cosmo.
-- `lib/socks5udp.moon` reste en **pur Lua** (ni FFI ni primitive native) : il
-  est partagé par les deux backends. Son formatage d'adresse reste la forme
-  canonique RFC 5952 (identique à `inet_ntop`) : la DHT compare les adresses
-  en texte.
+- `lib/socks5udp.moon` reste en **pur Lua** (sans primitive native). Son
+  formatage d'adresse reste la forme canonique RFC 5952 (identique à
+  `inet_ntop`) : la DHT compare les adresses en texte.
 
 ## Crypto
 
-- BLAKE2b + XChaCha20-Poly1305 : Monocypher côté ffi (backend historique),
-  `cosmo/dhtmod.c` côté Lua 5.4 (Lua 5.4 : `.#default`, static zig et Cosmo).
+- BLAKE2b + XChaCha20-Poly1305 : `cosmo/dhtmod.c` sous Lua 5.4 (`.#default`,
+  static zig et Cosmo).
 - Garder le format filaire **byte-compatible** : ne pas changer le nonce
   (24 octets), l'`ad`, ni les primitives sans mettre à jour le KAT dans
   `--selftest`.
@@ -70,9 +65,7 @@ Règles absolues :
   suite tourne sous **Lua 5.4 + dhtmod** via `nix develop -c busted spec` : le
   devShell fournit `lua5_4.withPackages { busted, moonscript, luafilesystem }`,
   `dhtmod.so` (`packages.<sys>.dhtmod-lua`) est sur `LUA_CPATH`, et
-  `cosmo/bit.lua` sert de module `bit` (natif sous LuaJIT, absent de Lua 5.4).
-  `require "ffi"` y échoue volontairement : `lib/*.moon` charge donc le
-  backend `dhtmod`.
+  `cosmo/bit.lua` sert de module `bit` (absent de Lua 5.4).
 - Couche Cosmo : `nix build .#cosmo` (build pur), puis `--selftest`
   (**17/17**), puis `cosmo/two-nodes.sh` (**PASS**).
 - Couche statique Lua 5.4/dhtmod : `nix build .#static` puis `--selftest`
@@ -102,9 +95,9 @@ Règles absolues :
 
 - `static.nix` construit le même binaire que l'APE Cosmo — Lua 5.4 +
   `cosmo/dhtmod.c` + `cosmo/lua_dhtdns.c` + sources embarquées — avec
-  `zig cc -target <triplet>` : aucune dépendance à LuaJIT, Monocypher,
-  `pkgsCross` ni `pkgsStatic`, donc aucune dérivation `gcc`/`binutils`/`musl`
-  croisée à construire.
+  `zig cc -target <triplet>` : aucune dépendance à `pkgsCross` ni
+  `pkgsStatic`, donc aucune dérivation `gcc`/`binutils`/`musl` croisée à
+  construire.
 - Triplets : `x86_64-linux-musl` (`.#static`), `aarch64-linux-musl`
   (`.#static-aarch64`), `arm-linux-musleabihf` avec `-mcpu=cortex_a15`
   (`.#static-armv7`, réglage OpenWrt ipq806x). `zigTarget`/`zigCpu` sont les
@@ -124,11 +117,8 @@ Règles absolues :
 - L'APE fat ne s'exécute pas depuis un store en lecture seule (auto-réécriture)
   : le copier hors du store, ou utiliser le loader.
 
-## Lanceur LuaJIT (`launcher.c`, en cours de suppression)
+## Lanceur natif (`cosmo/lua_dhtdns.c`)
 
-- `.#default` n'est plus bâti sur `launcher.c` : le paquet historique
-  LuaJIT/Monocypher a été supprimé, le fichier n'est plus référencé par aucun
-  build et sera retiré au nettoyage suivant.
 - Les builds Lua 5.4/dhtmod (`.#default`/`static*`, `cosmo`) passent par
   `cosmo/lua_dhtdns.c` : `dhtmod` mappe les littéraux IPv4 sur un socket
   `AF_INET6`, et leur `--selftest` binde et échange bien via `127.0.0.1`.

@@ -1,4 +1,4 @@
--- json.lua — codec JSON du projet, commun à tous les builds (LuaJIT et Cosmo).
+-- json.lua — codec JSON du projet, commun à tous les builds.
 --
 -- API compatible avec celle utilisée par lib/wire.moon et lib/store.moon :
 --   encode(v)        -> string | nil, err

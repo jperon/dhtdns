@@ -1,7 +1,8 @@
 # dhtdns — spécification
 
 Service DNS décentralisé pair-à-pair sur le réseau Yggdrasil, écrit en
-MoonScript / LuaJIT / FFI. Une DHT (Kademlia) stocke les enregistrements
+MoonScript, exécuté en Lua 5.4 avec le module C `dhtmod`. Une DHT (Kademlia)
+stocke les enregistrements
 publiés par les membres ; une PSK partagée authentifie et chiffre tous les
 échanges, réservant l'accès aux clients autorisés. Le service fournit
 principalement des réponses `AAAA` (chaque membre déclare son nom d'hôte →
@@ -13,8 +14,8 @@ réseau Yggdrasil (zone `.y`).
 
 ## 1. Contraintes et conventions
 
-- Langage : **MoonScript** exécuté par **LuaJIT** via `moonj` (le module `ffi`
-  n'existe pas dans `moon`/`moonc` Lua 5.2 standard).
+- Langage : **MoonScript** compilé par `moonc`, exécuté par **Lua 5.4** avec
+  le module C `dhtmod` (défini par `cosmo/dhtmod.c`).
 - Aucun bloc délimité par `end` : MoonScript n'utilise que l'indentation.
   Ne jamais changer l'indentation d'une ligne sans qu'un `if`/`for`/`while`/
   `->`/`=>` l'ouvre juste au-dessus.
@@ -23,12 +24,12 @@ réseau Yggdrasil (zone `.y`).
 - Toujours parenthéser les chaînes de conditions ambiguës, ex.
   `a\match "x" or b\match "y"` → `(a\match "x") or (b\match "y")`.
 - Toute erreur de syntaxe ne se voit qu'à la compilation/exécution : après
-  toute modification, exécuter réellement `moonj` (ou `moonc`) sur le fichier
-  modifié avant de conclure.
+  toute modification, exécuter réellement `moonc -p` sur le fichier modifié
+  avant de conclure.
 - Commentaires concis en français, uniquement là où ils apportent une
   information non évidente.
-- Bibliothèques disponibles : `ffi` (LuaJIT), `lib/json.lua` (JSON), `lfs`.
-  Pas de `luasocket`, pas de `copas`, pas de parseur TOML externe.
+- Bibliothèques disponibles : `lib/json.lua` (JSON), `lfs`. Pas de
+  `luasocket`, pas de `copas`, pas de parseur TOML externe.
 - Tous les modules vivent sous `lib/` et sont chargés par `require "lib.xxx"`.
   Le point d'entrée `dhtdns.moon` ajuste `package.moonpath` avec le
   répertoire réel du script (cf. `four-word-networking/moonscript/dns_server.moon`).
@@ -52,11 +53,9 @@ dhtdns/
     resolver.moon        # collage store + DHT + cache → réponses DNS
     config.moon          # chargement/validation de la config TOML
   spec/                  # tests busted
-  default.nix            # dérivation Nix
-  static.nix             # binaire statique (musl, x86_64-linux)
-  launcher.c             # lanceur C du binaire statique
+  static.nix             # binaire statique (musl, zig cc)
   module.nix             # module NixOS services.dhtdns
-  flake.nix              # packages.default + packages.static + nixosModules.default
+  flake.nix              # packages (zig / APE Cosmo) + nixosModules.default
   README.md
 ```
 
@@ -545,7 +544,7 @@ un nom d'imprimante, choisir un membre toujours allumé.
 ## 18. Tests
 
 Tests `busted` dans `spec/`, lançables via
-`luajit $(which busted)` ou `busted` du profil LuaJIT. Couvrir au minimum :
+`nix develop -c busted spec` (Lua 5.4 + dhtmod). Couvrir au minimum :
 crypto (vecteurs RFC), toml (cas valides + erreurs), dns (parse/build),
 records (DNS-SD), wire (seal/open, rejet d'un tag altéré, anti-rejeu),
 store (TTL, persistance), dht (table de routage, fusion de sets). Un test
@@ -554,11 +553,9 @@ bout en bout.
 
 ## 19. Packaging Nix
 
-`default.nix` : dérivation appelable par `callPackage`, exposant
-`bin/dhtdns`. S'appuie sur `luajitPackages.moonscript` (fournit `moonj`),
-`lib/json.lua` (embarqué dans le dépôt), `lfs` et `monocypher`. Le wrapper exporte
-`DHTDNS_LIBMONOCYPHER=${monocypher}/lib/libmonocypher.so` et un `LUA_PATH`
-couvrant les dépendances, puis exécute `moonj <src>/dhtdns.moon`.
+`static.nix` : dérivation appelable par `callPackage`, exposant `bin/dhtdns`.
+Construit un binaire statique musl (`zig cc -target <triplet>`) liant Lua 5.4
+et `cosmo/dhtmod.c`, avec les modules précompilés listés dans `modules.list`.
 
 `module.nix` : module NixOS `services.dhtdns` :
 
@@ -573,7 +570,7 @@ couvrant les dépendances, puis exécute `moonj <src>/dhtdns.moon`.
   via `resolvectl` (reprend le rôle de `resolved-yggdrasil-dns`) ;
 - `wants`/`after` sur `yggdrasil.service`.
 
-`flake.nix` : `packages.${system}.default = callPackage ./default.nix {}` et
+`flake.nix` : `packages.${system}.default` est le binaire statique zig et
 `nixosModules.default = import ./module.nix`.
 
 ## 20. Intégration dans /etc/nixos
@@ -591,18 +588,13 @@ un exécutable ELF **entièrement statique** (musl), sans dépendance à Nix ni 
 des bibliothèques partagées au moment de l'exécution.
 
 Principe :
-- les `.moon` sont **précompilés en `.lua`** à la construction (`moonc`), puis
-  transformés en un fichier C `embedded_sources.c` contenant un tableau de
-  `{nom, source}` (via un petit script shell/awk, pas de Python) ;
-- `launcher.c` : petit programme C qui initialise un état LuaJIT, préinstalle
-  un chargeur `package.preload` pour chaque module embarqué (et le module
-  `moonscript`/l'init), expose `arg`, et appelle `dhtdns.main()` (la CLI) ;
-- liaison statique : `libluajit-5.1.a` (LuaJIT compilé pour musl) +
-  `libmonocypher.a` + libc musl, avec `-static -static-libgcc`.
-  LuaJIT est construit avec `enableStatic = true` (la variante `pkgsMusl`
-  expose `libluajit-5.1.a`).
-- Le RNG utilise `getrandom(2)` (dans la libc statique) : aucune dépendance
-  externe.
+- les `.moon` de `modules.list` sont **précompilés en `.lua`** à la
+  construction (`moonc`), puis transformés en sources C embarquées par
+  `cosmo/embed.lua` ;
+- `static.nix` assemble Lua 5.4 (depuis `cosmo/third_party/lua`) et
+  `cosmo/dhtmod.c` avec `zig cc -target <triplet>` ; le lanceur natif
+  `cosmo/lua_dhtdns.c` expose `dhtdns.main()` ;
+- Le RNG utilise `getrandom(2)` : aucune dépendance externe.
 
 Contraintes :
 - ne doit PAS embarquer OpenSSL : le remplacement Monocypher (section 4)
@@ -611,4 +603,4 @@ Contraintes :
 - vérifier qu'il fonctionne sur une machine sans Nix : `keygen` et une
   résolution locale (deux nœuds sur `::1`) doivent passer.
 - `flake.nix` : `packages.${system}.static` (uniquement si
-  `system == "x86_64-linux"`), et `default` reste le paquet Nix classique.
+  `system == "x86_64-linux"`), et `default` est ce binaire statique.
