@@ -1,5 +1,5 @@
 /*
- * lua_dhtdns.c — APE launcher: Lua 5.4 + dhtmod + embedded Lua sources.
+ * lua_dhtdns.c — APE launcher: Lua 5.5 + dhtmod + embedded Lua sources.
  *
  * Enregistre `dhtmod` et les modules .lua précompilés dans package.preload,
  * puis appelle `require("dhtdns").main()`. `arg[0]` vaut "embedded" afin que

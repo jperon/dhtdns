@@ -21,7 +21,7 @@
         else { };
     in {
       packages = forEachSystem (pkgs: {
-        # dhtdns is unified on Lua 5.4 + dhtmod: the default package is the
+        # dhtdns is unified on Lua 5.5 + dhtmod: the default package is the
         # static musl binary for the host architecture.
         default = pkgs.callPackage ./static.nix
           (staticArgsFor pkgs.stdenv.hostPlatform.system);
@@ -31,7 +31,7 @@
           cosmocc = pkgs.callPackage ./cosmocc.nix { };
         in {
           inherit cosmocc;
-          # Every static flavour links Lua 5.4 + dhtmod and is cross-built
+          # Every static flavour links Lua 5.5 + dhtmod and is cross-built
           # with `zig cc` (musl + compiler-rt from the binary cache), so no
           # GCC cross toolchain, `pkgsCross` or `pkgsStatic` is evaluated.
           static = pkgs.callPackage ./static.nix {
@@ -46,22 +46,7 @@
             zigTarget = "arm-linux-musleabihf";
             zigCpu = "cortex_a15";
           };
-          # Trial outputs compiling against the vendored Lua 5.5.0 (the
-          # default stays Lua 5.4 until the switch is decided).
-          static-lua55 = pkgs.callPackage ./static.nix {
-            zigTarget = "x86_64-linux-musl";
-            luaVersion = "5.5";
-          };
-          static-armv7-lua55 = pkgs.callPackage ./static.nix {
-            zigTarget = "arm-linux-musleabihf";
-            zigCpu = "cortex_a15";
-            luaVersion = "5.5";
-          };
           cosmo = pkgs.callPackage ./cosmo.nix { cosmoccToolchain = cosmocc; };
-          cosmo-lua55 = pkgs.callPackage ./cosmo.nix {
-            cosmoccToolchain = cosmocc;
-            luaVersion = "5.5";
-          };
           cosmo-aarch64 = pkgs.callPackage ./cosmo.nix {
             cosmoccToolchain = cosmocc;
             arch = "aarch64";
@@ -89,18 +74,18 @@
       nixosModules.default = import ./module.nix;
       devShells = forEachSystem (pkgs:
         let
-          lua = pkgs.lua5_4.withPackages (p: [ p.busted p.moonscript p.luafilesystem ]);
+          lua = pkgs.lua5_5.withPackages (p: [ p.busted p.moonscript p.luafilesystem ]);
           dhtmodLua = pkgs.callPackage ./dhtmod-lua.nix { };
         in {
           default = pkgs.mkShell {
             packages = [ lua dhtmodLua ];
-            # The suite runs on Lua 5.4 + dhtmod: dhtmod.so must be on
-            # LUA_CPATH, and `bit` (absent from stock Lua 5.4) must resolve to
+            # The suite runs on Lua 5.5 + dhtmod: dhtmod.so must be on
+            # LUA_CPATH, and `bit` (absent from stock Lua 5.5) must resolve to
             # cosmo/bit.lua, the same shim the Cosmo/static builds embed as
             # module "bit".
             shellHook = ''
-              export LUA_PATH="$PWD/cosmo/?.lua;${lua}/share/lua/5.4/?.lua;${lua}/share/lua/5.4/?/init.lua;;"
-              export LUA_CPATH="${dhtmodLua}/lib/lua/5.4/?.so;${lua}/lib/lua/5.4/?.so;;"
+              export LUA_PATH="$PWD/cosmo/?.lua;${lua}/share/lua/5.5/?.lua;${lua}/share/lua/5.5/?/init.lua;;"
+              export LUA_CPATH="${dhtmodLua}/lib/lua/5.5/?.so;${lua}/lib/lua/5.5/?.so;;"
             '';
           };
         });

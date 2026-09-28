@@ -10,8 +10,7 @@
 # Usage: cosmo/build-aarch64.sh [OUTPUT]
 # Env:
 #   COSMO          cosmocc root (default /opt/cosmo)
-#   LUA_VERSION    vendored Lua version: 5.4 (default) or 5.5
-#   LUA_INCLUDE    directory holding lua.h (default cosmo/third_party/lua[55])
+#   LUA_INCLUDE    directory holding lua.h (default cosmo/third_party/lua)
 #   LUA_LIB        aarch64 lua.a (default: built by build-lua.sh)
 #   APELINK        apelink executable (default $COSMO/bin/apelink)
 #   AARCH64_CC     aarch64 C compiler (default aarch64-unknown-cosmo-cc)
@@ -25,13 +24,7 @@ cd "$root"
 
 COSMO="${COSMO:-/opt/cosmo}"
 LUA_ROOT="$root/cosmo"
-LUA_VERSION="${LUA_VERSION:-5.4}"
-case "$LUA_VERSION" in
-  5.4) lua_subdir="third_party/lua" ;;
-  5.5) lua_subdir="third_party/lua55" ;;
-  *) echo "LUA_VERSION inconnue : $LUA_VERSION (attendu 5.4 ou 5.5)" >&2; exit 1 ;;
-esac
-LUA_INCLUDE="${LUA_INCLUDE:-$LUA_ROOT/$lua_subdir}"
+LUA_INCLUDE="${LUA_INCLUDE:-$LUA_ROOT/third_party/lua}"
 MOONC="${MOONC:-moonc}"
 LUA="${LUA:-lua}"
 OUTPUT="${1:-$root/dhtdns-aarch64.com}"
@@ -54,7 +47,7 @@ mkdir -p "$BUILD"
 if [ ! -f "$LUA_LIB" ]; then
   echo "[0/5] building aarch64 lua.a"
   COSMO="$COSMO" ARCH=aarch64 COSMO_CC="$AARCH64_CC" BUILD_DIR="$BUILD" \
-    LUA_VERSION="$LUA_VERSION" LUA_SRC="${LUA_SRC:-}" \
+    LUA_SRC="${LUA_SRC:-}" \
     bash "$root/cosmo/build-lua.sh" "$LUA_LIB"
 fi
 

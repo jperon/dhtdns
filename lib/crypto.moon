@@ -1,5 +1,5 @@
 -- lib/crypto.moon — primitives cryptographiques via dhtmod (module C natif,
--- Lua 5.4 : builds statiques zig et APE Cosmo).
+-- Lua 5.5 : builds statiques zig et APE Cosmo).
 
 dhtmod = require "dhtmod"
 

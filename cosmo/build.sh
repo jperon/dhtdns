@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
 # Build dhtdns.com — a self-contained x86_64 Cosmopolitan APE
-# (Linux/macOS/Windows) that embeds Lua 5.4, the native dhtmod module and all
+# (Linux/macOS/Windows) that embeds Lua 5.5, the native dhtmod module and all
 # Lua/MoonScript sources. Standalone equivalent of cosmo.nix; also invoked by
 # it. No external crypto library: ChaCha20-Poly1305 lives in dhtmod.c.
 #
 # Usage: cosmo/build.sh [OUTPUT]
 # Env:
 #   COSMO          cosmocc root (a release tarball or a checkout; default /opt/cosmo)
-#   LUA_VERSION    vendored Lua version: 5.4 (default) or 5.5
 #   LUA_INCLUDE    directory holding lua.h/lauxlib.h/lualib.h
 #   LUA_LIB        path to lua.a (default: checkout archive, else built here)
 #   CC             x86_64 cross compiler (default x86_64-unknown-cosmo-cc)
@@ -21,13 +20,7 @@ cd "$root"
 
 COSMO="${COSMO:-/opt/cosmo}"
 LUA_ROOT="$root/cosmo"
-LUA_VERSION="${LUA_VERSION:-5.4}"
-case "$LUA_VERSION" in
-  5.4) lua_subdir="third_party/lua" ;;
-  5.5) lua_subdir="third_party/lua55" ;;
-  *) echo "LUA_VERSION inconnue : $LUA_VERSION (attendu 5.4 ou 5.5)" >&2; exit 1 ;;
-esac
-LUA_INCLUDE="${LUA_INCLUDE:-$LUA_ROOT/$lua_subdir}"
+LUA_INCLUDE="${LUA_INCLUDE:-$LUA_ROOT/third_party/lua}"
 CC="${COSMO_CC:-x86_64-unknown-cosmo-cc}"
 MOONC="${MOONC:-moonc}"
 LUA="${LUA:-lua}"
@@ -47,7 +40,7 @@ mkdir -p "$BUILD"
 if [ ! -f "$LUA_LIB" ]; then
   echo "[0/4] no lua.a in $COSMO, building one from the vendored sources"
   COSMO="$COSMO" ARCH=x86_64 COSMO_CC="$CC" BUILD_DIR="$BUILD" \
-    LUA_VERSION="$LUA_VERSION" LUA_SRC="${LUA_SRC:-}" \
+    LUA_SRC="${LUA_SRC:-}" \
     bash "$root/cosmo/build-lua.sh" "$BUILD/lua.a"
   LUA_LIB="$BUILD/lua.a"
 fi

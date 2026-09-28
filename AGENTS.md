@@ -1,7 +1,7 @@
 # dhtdns — directives pour les agents de code
 
 Service DNS pair-à-pair sur Yggdrasil. DHT Kademlia, PSK de groupe, zone
-`.y`. Code en **MoonScript** (compilé par `moonc`), unifié sur **Lua 5.4 +
+`.y`. Code en **MoonScript** (compilé par `moonc`), unifié sur **Lua 5.5 +
 dhtmod** (`.#default` = `.#static`, `.#static-aarch64`, `.#static-armv7` et
 `.#cosmo`). Ce fichier contient des règles impératives, actionnables et
 vérifiables : n'écris aucune règle sans preuve dans le dépôt.
@@ -11,7 +11,7 @@ vérifiables : n'écris aucune règle sans preuve dans le dépôt.
 - Travailler dans `/home/jacques/programmes/net/dhtdns`.
 - Garder le périmètre : ne modifier que les fichiers nécessaires à la demande
   en cours.
-- Compiler avec `moonc`, viser le backend unique `dhtmod` sous Lua 5.4
+- Compiler avec `moonc`, viser le backend unique `dhtmod` sous Lua 5.5
   (`.#default`, `.#static`, `.#static-aarch64`, `.#static-armv7`, `.#cosmo`).
 - Ne pas inventer de fait : si une information n'est pas vérifiable dans le
   dépôt, ne pas coder et le signaler.
@@ -37,13 +37,17 @@ Règles absolues :
   `ttl`, `services`.
 - **Parenthéser les appels à littéraux de chaîne** : `f "x", "y"` ne passe
   qu'UN argument ; écrire `f("x", "y")`.
+- **Ne jamais réassigner une variable de boucle `for`** : sous Lua 5.5 le
+  compteur est constant dans le corps de la boucle, une affectation y est une
+  erreur de compilation (`attempt to assign to const variable`). Utiliser une
+  variable locale pour accumuler.
 - **Toujours compiler réellement (`moonc -p FILE`) avant de conclure** qu'un
   fichier est bon : une erreur de syntaxe MoonScript ne se voit qu'à la
   compilation/exécution, pas à la relecture.
 
 ## Backend natif
 
-- `lib/*.moon` chargent le module C `dhtmod` (Lua 5.4 : `.#default` et builds
+- `lib/*.moon` chargent le module C `dhtmod` (Lua 5.5 : `.#default` et builds
   statiques zig / APE Cosmo) ; c'est le seul backend.
 - Ajouter toute primitive native nouvelle dans `dhtmod`.
 - Ne pas utiliser `jit.*` : indisponible sous Cosmo.
@@ -53,7 +57,7 @@ Règles absolues :
 
 ## Crypto
 
-- BLAKE2b + XChaCha20-Poly1305 : `cosmo/dhtmod.c` sous Lua 5.4 (`.#default`,
+- BLAKE2b + XChaCha20-Poly1305 : `cosmo/dhtmod.c` sous Lua 5.5 (`.#default`,
   static zig et Cosmo).
 - Garder le format filaire **byte-compatible** : ne pas changer le nonce
   (24 octets), l'`ad`, ni les primitives sans mettre à jour le KAT dans
@@ -62,13 +66,13 @@ Règles absolues :
 ## Tests
 
 - Garder `busted spec` vert : **121 tests** après toute modification. La
-  suite tourne sous **Lua 5.4 + dhtmod** via `nix develop -c busted spec` : le
-  devShell fournit `lua5_4.withPackages { busted, moonscript, luafilesystem }`,
+  suite tourne sous **Lua 5.5 + dhtmod** via `nix develop -c busted spec` : le
+  devShell fournit `lua5_5.withPackages { busted, moonscript, luafilesystem }`,
   `dhtmod.so` (`packages.<sys>.dhtmod-lua`) est sur `LUA_CPATH`, et
-  `cosmo/bit.lua` sert de module `bit` (absent de Lua 5.4).
+  `cosmo/bit.lua` sert de module `bit` (absent de Lua 5.5).
 - Couche Cosmo : `nix build .#cosmo` (build pur), puis `--selftest`
   (**17/17**), puis `cosmo/two-nodes.sh` (**PASS**).
-- Couche statique Lua 5.4/dhtmod : `nix build .#static` puis `--selftest`
+- Couche statique Lua 5.5/dhtmod : `nix build .#static` puis `--selftest`
   (**17/17**), puis `cosmo/two-nodes.sh <out>/bin/dhtdns` (**PASS**).
   `.#static-aarch64` et `.#static-armv7` passent le même `--selftest` via
   `qemu-aarch64` et `qemu-arm` (`nix-shell -p qemu`).
@@ -93,7 +97,7 @@ Règles absolues :
 
 ## Builds statiques (zig cc)
 
-- `static.nix` construit le même binaire que l'APE Cosmo — Lua 5.4 +
+- `static.nix` construit le même binaire que l'APE Cosmo — Lua 5.5 +
   `cosmo/dhtmod.c` + `cosmo/lua_dhtdns.c` + sources embarquées — avec
   `zig cc -target <triplet>` : aucune dépendance à `pkgsCross` ni
   `pkgsStatic`, donc aucune dérivation `gcc`/`binutils`/`musl` croisée à
@@ -108,10 +112,9 @@ Règles absolues :
   `static.nix` que pour `cosmo.nix`) ne servent qu'au build, jamais liés :
   ils n'exécutent que `moonc -p` et `cosmo/embed.lua`, qui produisent du
   source Lua, donc la version de l'hôte ne change pas le binaire. Le Lua des
-  tests (devShell, `dhtmod-lua.nix`) reste `lua5_4`, celui du runtime
-  embarqué.
-- Mesuré (builds de cette étape) : x86_64 3 122 560 o, aarch64 3 253 096 o,
-  armv7 2 846 860 o, chacun `--selftest` 17/17.
+  tests (devShell, `dhtmod-lua.nix`) est `lua5_5`, comme le runtime embarqué.
+- Mesuré (builds de cette étape) : x86_64 3 188 248 o, aarch64 3 349 648 o,
+  armv7 2 918 364 o, chacun `--selftest` 17/17.
 
 ## APE et systemd
 
@@ -123,7 +126,7 @@ Règles absolues :
 
 ## Lanceur natif (`cosmo/lua_dhtdns.c`)
 
-- Les builds Lua 5.4/dhtmod (`.#default`/`static*`, `cosmo`) passent par
+- Les builds Lua 5.5/dhtmod (`.#default`/`static*`, `cosmo`) passent par
   `cosmo/lua_dhtdns.c` : `dhtmod` mappe les littéraux IPv4 sur un socket
   `AF_INET6`, et leur `--selftest` binde et échange bien via `127.0.0.1`.
 
@@ -143,15 +146,15 @@ Règles absolues :
 ## Commandes utiles
 
 - `moonc -p` — précompiler un `.moon` vers stdout.
-- `nix develop -c busted spec` — suite de tests Lua 5.4 + dhtmod (121).
+- `nix develop -c busted spec` — suite de tests Lua 5.5 + dhtmod (121).
 - `nix build .#default` — binaire statique musl de l'architecture hôte
-  (= `.#static` sur x86_64-linux), Lua 5.4 + dhtmod.
+  (= `.#static` sur x86_64-linux), Lua 5.5 + dhtmod.
 - `nix build .#cosmo` — APE x86_64 (build pur).
-- `nix build .#static` — binaire statique musl x86_64 (Lua 5.4 + dhtmod).
-- `nix build .#static-aarch64` — binaire statique musl aarch64 (Lua 5.4 +
+- `nix build .#static` — binaire statique musl x86_64 (Lua 5.5 + dhtmod).
+- `nix build .#static-aarch64` — binaire statique musl aarch64 (Lua 5.5 +
   dhtmod ; sortie définie seulement sur `x86_64-linux`, cf. `flake.nix`).
 - `nix build .#static-armv7` — binaire statique musl ARMv7 hard-float (Lua
-  5.4 + dhtmod) via `zig cc` (sortie définie seulement sur `x86_64-linux`).
+  5.5 + dhtmod) via `zig cc` (sortie définie seulement sur `x86_64-linux`).
 - `cosmo/build.sh` — construire `dhtdns.com` hors Nix.
 - `cosmo/two-nodes.sh` — test de bout en bout à deux nœuds.
 - `nix flake update dhtdns` — (exécuter dans `/etc/nixos`) repinner l'input

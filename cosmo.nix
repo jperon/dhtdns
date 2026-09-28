@@ -5,7 +5,7 @@
 # `bin/cosmocc`, `bin/{x86_64,aarch64}-unknown-cosmo-cc`, `bin/apelink`,
 # `libcosmo.a` and the headers for both architectures, but **no** `lua.a` and
 # **no** crypto library. The ChaCha20-Poly1305 AEAD therefore lives in
-# `cosmo/dhtmod.c`, and `lua.a` is compiled from the vendored Lua 5.4.3
+# `cosmo/dhtmod.c`, and `lua.a` is compiled from the vendored Lua 5.5.0
 # sources (see README.md for provenance) by `cosmo/build-lua.sh`.
 #
 # `arch = "x86_64"` (default) builds a single-arch x86_64 APE with
@@ -23,8 +23,6 @@
 , bash
 # "x86_64" or "aarch64".
 , arch ? "x86_64"
-# Vendored Lua version: 5.4 (default, unchanged) or 5.5.
-, luaVersion ? "5.4"
 # Merge an x86_64 and an aarch64 build into a single fat APE.
 , fat ? false
 # Pinned Cosmopolitan toolchain (see cosmocc.nix); override to test another.
@@ -49,8 +47,6 @@ let
     export COSMO="${cosmoccToolchain}"
     export LUA=lua
     export MOONC=moonc
-  '' + lib.optionalString (luaVersion != "5.4") ''
-    export LUA_VERSION="${luaVersion}"
   '';
 in
 stdenvNoCC.mkDerivation {
