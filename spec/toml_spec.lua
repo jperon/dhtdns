@@ -179,9 +179,24 @@ inf2 = +inf
     assert.is_false(ok)
     assert.are.equal("toml: ", tostring(err):sub(1, 6))
   end)
-  it("tolère une clé nue (limitation connue de tinytoml)", function()
-    -- TOML 1.0 la refuse ; tinytoml 1.0.0 la rend comme un document vide.
-    -- Comportement documenté ici pour ne pas le voir réapparaître en silence.
-    assert.are.same({}, parse "x")
+  it("rejette une clé nue en fin de fichier sans saut de ligne final", function()
+    -- Bogue de tinytoml, corrigé par lib/toml.moon : sans le saut de ligne
+    -- final ajouté par l'enveloppe, `x` seul était accepté (rc=0).
+    for _, text in ipairs({ "x", "a = 1\nx", "[t]\nx" }) do
+      local ok, err = pcall(parse, text)
+      assert.is_false(ok)
+      assert.are.equal("toml: ", tostring(err):sub(1, 6))
+    end
+  end)
+  it("accepte un document valide sans saut de ligne final", function()
+    local sans = {
+      ["a = 1"] = { a = 1 },
+      ['a = "x"'] = { a = "x" },
+      ["[t]\nb = [1, 2]"] = { t = { b = { 1, 2 } } },
+    }
+    for text, attendu in pairs(sans) do
+      assert.are.same(attendu, parse(text))
+      assert.are.same(attendu, parse(text .. "\n"))
+    end
   end)
 end)

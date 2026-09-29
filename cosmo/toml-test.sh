@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Banc de conformité TOML 1.0.0 de dhtdns : toml-test 2.2.0 (nixpkgs#toml-test)
+# Banc de conformité TOML de dhtdns : toml-test 2.2.0 (nixpkgs#toml-test)
 # contre le décodeur cosmo/toml-decoder.lua, qui enveloppe `lib/toml.moon`.
+# `-toml=1.1` : c'est la version implémentée par tinytoml 1.0.0 (surensemble
+# de TOML 1.0).
 #
 # Usage : cosmo/toml-test.sh [-v] [-vv] [motifs de cas toml-test …]
 #   -v / -vv        lister aussi les tests réussis
@@ -51,6 +53,6 @@ exec nix develop "$root" -c bash -c '
   if [[ -n "$DHTDNS_TOML_TEST_SKIP" ]]; then
     mapfile -t skip <<< "$DHTDNS_TOML_TEST_SKIP"
   fi
-  exec "$DHTDNS_TOML_TEST_BIN" test -toml=1.0 -color=never -timeout=60s \
+  exec "$DHTDNS_TOML_TEST_BIN" test -toml=1.1 -color=never -timeout=60s \
     -decoder="lua cosmo/toml-decoder.lua" "$@" "${skip[@]+"${skip[@]}"}"
 ' _ "$@"

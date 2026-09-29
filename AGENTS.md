@@ -65,11 +65,18 @@ Règles absolues :
 
 ## Tests
 
-- Garder `busted spec` vert : **181 tests** après toute modification. La
+- Garder `busted spec` vert : **182 tests** après toute modification. La
   suite tourne sous **Lua 5.5 + dhtmod** via `nix develop -c busted spec` : le
   devShell fournit `lua5_5.withPackages { busted, moonscript, luafilesystem }`,
   `dhtmod.so` (`packages.<sys>.dhtmod-lua`) est sur `LUA_CPATH`, et
   `cosmo/bit.lua` sert de module `bit` (absent de Lua 5.5).
+- Conformité TOML : `cosmo/toml-test.sh` (toml-test 2.2.0 en `-toml=1.1`, la
+  version implémentée par tinytoml) doit rester à **0 échec** — 212 valides et
+  467 invalides, 2 cas ignorés documentés dans `cosmo/toml-test.skip` (limite
+  de représentation : un tableau vide TOML est une table vide en Lua).
+  `cosmo/toml-test-eof.sh` doit rester à **0 écart** : il retire les sauts de
+  ligne finaux de chaque cas et vérifie que les valides rendent la même sortie
+  et que les invalides restent rejetés.
 - Couche Cosmo : `nix build .#cosmo` (build pur), puis `--selftest`
   (**17/17**), puis `cosmo/two-nodes.sh` (**PASS**).
 - Couche statique Lua 5.5/dhtmod : `nix build .#static` puis `--selftest`
@@ -183,7 +190,7 @@ Règles absolues :
 ## Commandes utiles
 
 - `moonc -p` — précompiler un `.moon` vers stdout.
-- `nix develop -c busted spec` — suite de tests Lua 5.5 + dhtmod (181).
+- `nix develop -c busted spec` — suite de tests Lua 5.5 + dhtmod (182).
 - `nix build .#default` — binaire statique musl de l'architecture hôte
   (= `.#static` sur x86_64-linux), Lua 5.5 + dhtmod.
 - `nix build .#cosmo` — APE x86_64 (build pur).
@@ -194,5 +201,8 @@ Règles absolues :
   5.5 + dhtmod) via `zig cc` (sortie définie seulement sur `x86_64-linux`).
 - `cosmo/build.sh` — construire `dhtdns.com` hors Nix.
 - `cosmo/two-nodes.sh` — test de bout en bout à deux nœuds.
+- `cosmo/toml-test.sh` — conformité TOML 1.1 (toml-test 2.2.0).
+- `cosmo/toml-test-eof.sh` — conformité TOML après retrait des sauts de
+  ligne finaux.
 - `nix flake update dhtdns` — (exécuter dans `/etc/nixos`) repinner l'input
   après modification des sources.
