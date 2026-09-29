@@ -1,0 +1,2 @@
+# Cas de toml-test à ignorer pour le banc dhtdns : un motif par ligne.
+# (fichier vide = aucun cas ignoré)
