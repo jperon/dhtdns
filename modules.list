@@ -10,6 +10,7 @@ lib.records=lib/records.moon
 lib.resolver=lib/resolver.moon
 lib.socks5udp=lib/socks5udp.moon
 lib.store=lib/store.moon
+lib.tinytoml=lib/tinytoml.lua
 lib.toml=lib/toml.moon
 lib.transport=lib/transport.moon
 lib.wire=lib/wire.moon

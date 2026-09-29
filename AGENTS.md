@@ -65,7 +65,7 @@ Règles absolues :
 
 ## Tests
 
-- Garder `busted spec` vert : **168 tests** après toute modification. La
+- Garder `busted spec` vert : **181 tests** après toute modification. La
   suite tourne sous **Lua 5.5 + dhtmod** via `nix develop -c busted spec` : le
   devShell fournit `lua5_5.withPackages { busted, moonscript, luafilesystem }`,
   `dhtmod.so` (`packages.<sys>.dhtmod-lua`) est sur `LUA_CPATH`, et
@@ -117,6 +117,12 @@ Règles absolues :
   Ne pas la dupliquer dans ces trois fichiers. Les chemins sont relatifs à la
   racine et les `.moon` sont précompilés par `cosmo/embed.lua` (variable
   `MOONC`).
+- `lib/tinytoml.lua` est **vendoré** (tinytoml 1.0.0, release du 2026-01-17,
+  https://github.com/FourierTransformer/tinytoml/releases/tag/1.0.0, MIT —
+  licence dans `lib/tinytoml.LICENSE`). Le fichier est embarqué tel quel, à
+  l'en-tête d'origine près : **ne jamais le modifier à la main**, ni le
+  régénérer depuis la source Teal sans refaire `lib/toml.moon` et les tests.
+  `lib/toml.moon` n'est qu'une enveloppe (préfixe d'erreur `toml: `).
 
 ## Build Cosmo
 
@@ -177,7 +183,7 @@ Règles absolues :
 ## Commandes utiles
 
 - `moonc -p` — précompiler un `.moon` vers stdout.
-- `nix develop -c busted spec` — suite de tests Lua 5.5 + dhtmod (168).
+- `nix develop -c busted spec` — suite de tests Lua 5.5 + dhtmod (181).
 - `nix build .#default` — binaire statique musl de l'architecture hôte
   (= `.#static` sur x86_64-linux), Lua 5.5 + dhtmod.
 - `nix build .#cosmo` — APE x86_64 (build pur).
