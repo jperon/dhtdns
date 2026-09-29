@@ -14,8 +14,8 @@
 #
 # The link step passes `-s`: `dontStrip` must stay on (stdenv's strip does not
 # know the cross targets), so `zig cc` itself drops symbols and DWARF info.
-# `useUpx` additionally compresses the binary; it is only enabled for the
-# `.#static-armv7-upx` flavour (OpenWrt router flash), never for the servers.
+# `useUpx` additionally compresses the binary (LZMA, `upx --best --lzma`);
+# only for `.#static-armv7-upx` (OpenWrt router flash), never for the servers.
 # (not named `upx`: callPackage would fill it with the `pkgs.upx` derivation)
 { lib, pkgs, zigTarget ? "x86_64-linux-musl"
 , zigCpu ? null
@@ -95,7 +95,7 @@ pkgs.stdenvNoCC.mkDerivation {
     runHook preInstall
     mkdir -p "$out/bin"
     cp dhtdns "$out/bin/dhtdns"
-    ${lib.optionalString useUpx ''upx --best -q "$out/bin/dhtdns"''}
+    ${lib.optionalString useUpx ''upx --best --lzma -q "$out/bin/dhtdns"''}
     runHook postInstall
   '';
 

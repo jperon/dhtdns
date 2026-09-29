@@ -159,11 +159,11 @@ Règles absolues :
   tests (devShell, `dhtmod-lua.nix`) est `lua5_5`, comme le runtime embarqué.
 - Les binaires sont strippés à la liaison (`-s` passé à `zig cc`) :
   `dontStrip` reste actif car le strip de stdenv ne connaît pas les cibles
-  croisées. UPX (`upx --best`) n'est appliqué qu'à `.#static-armv7-upx` (flash
+  croisées. UPX (`upx --best --lzma`) n'est appliqué qu'à `.#static-armv7-upx` (flash
   du routeur OpenWrt), **jamais** à `static-aarch64` (Android) ni aux
   flavors serveurs.
 - Mesuré (builds de cette étape, strippés) : x86_64 517 224 o, aarch64 520 992 o,
-  armv7 503 004 o, armv7+UPX 215 116 o, chacun `--selftest` 17/17.
+  armv7 503 004 o, armv7+UPX 170 300 o, chacun `--selftest` 17/17.
 
 ## APE et systemd
 
