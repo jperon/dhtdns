@@ -65,7 +65,7 @@ Règles absolues :
 
 ## Tests
 
-- Garder `busted spec` vert : **164 tests** après toute modification. La
+- Garder `busted spec` vert : **168 tests** après toute modification. La
   suite tourne sous **Lua 5.5 + dhtmod** via `nix develop -c busted spec` : le
   devShell fournit `lua5_5.withPackages { busted, moonscript, luafilesystem }`,
   `dhtmod.so` (`packages.<sys>.dhtmod-lua`) est sur `LUA_CPATH`, et
@@ -177,7 +177,7 @@ Règles absolues :
 ## Commandes utiles
 
 - `moonc -p` — précompiler un `.moon` vers stdout.
-- `nix develop -c busted spec` — suite de tests Lua 5.5 + dhtmod (164).
+- `nix develop -c busted spec` — suite de tests Lua 5.5 + dhtmod (168).
 - `nix build .#default` — binaire statique musl de l'architecture hôte
   (= `.#static` sur x86_64-linux), Lua 5.5 + dhtmod.
 - `nix build .#cosmo` — APE x86_64 (build pur).

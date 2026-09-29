@@ -50,12 +50,29 @@ parse = (text) ->
       if type(t[keys[i]]) ~= "table" then error "toml: conflit de table"
       t = t[keys[i]]
     t[keys[#keys]] = val
-  line_no = 0
-  array_counts = {}
+  array_depth = (s) ->
+    d = 0
+    in_str = false
+    j = 1
+    while j <= #s
+      c = s\sub(j, j)
+      if in_str
+        if c == "\\" then j += 2
+        elseif c == '"' then in_str = false
+      elseif c == '"' then in_str = true
+      elseif c == "[" then d += 1
+      elseif c == "]" then d -= 1
+      j += 1
+    d
+  raws = {}
   for raw in (text .. "\n")\gmatch("(.-)\n")
-    line_no += 1
-    n = line_no
-    line = trim(raw\gsub("#.*$", ""))
+    raws[#raws + 1] = raw
+  array_counts = {}
+  i = 1
+  while i <= #raws
+    n = i
+    line = trim(raws[i]\gsub("#.*$", ""))
+    i += 1
     if line ~= ""
       if line\sub(1, 2) == "[["
         end_index = #line - 2
@@ -79,7 +96,20 @@ parse = (text) ->
       else
         k, v = line\match("^([^=]+)=(.*)$")
         if not k then error "toml: ligne " .. n .. ": affectation invalide"
-        assign current, parts(k), value(v, n)
+        v = trim v
+        d = array_depth v
+        if d > 0
+          start = n
+          acc = {v}
+          while d > 0
+            if i > #raws then error "toml: ligne " .. start .. ": tableau non fermé"
+            nxt = trim(raws[i]\gsub("#.*$", ""))
+            i += 1
+            d = d + array_depth nxt
+            acc[#acc + 1] = nxt
+          assign current, parts(k), value(table.concat(acc, " "), start)
+        else
+          assign current, parts(k), value(v, n)
   root
 
 parse

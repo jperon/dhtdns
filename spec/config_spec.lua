@@ -36,6 +36,30 @@ target = "peron"
     assert.are.equal(6000, cfg.node.port)
     os.remove(path)
   end)
+  it("charge une configuration au format pkgs.formats.toml (tableau multiligne)", function()
+    local path = temp_config([==[
+[node]
+name = "node1"
+port = 6000
+[group]
+psk = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+peers = [
+    "[2001:db8::1]:5354",
+    "[2001:db8::2]:5354",
+]
+[dns]
+zone = "y"
+[host]
+name = "peron"
+]==])
+    local cfg = assert(config.load(path))
+    assert.are.equal("peron.y", cfg.host_fqdn)
+    assert.are.equal(32, #cfg.psk_bin)
+    assert.are.equal(2, #cfg.groups[1].peers)
+    assert.are.equal("[2001:db8::1]:5354", cfg.groups[1].peers[1])
+    assert.are.equal("[2001:db8::2]:5354", cfg.groups[1].peers[2])
+    os.remove(path)
+  end)
   it("applique les valeurs par défaut", function()
     local defaults = config.defaults()
     assert.are.equal("/var/lib/dhtdns", defaults.node.state_dir)
