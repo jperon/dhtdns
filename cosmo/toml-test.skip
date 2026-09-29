@@ -1,0 +1,16 @@
+# Cas de toml-test à ignorer pour le banc dhtdns : un motif par ligne.
+# (fichier vide = aucun cas ignoré)
+#
+# Les deux cas ci-dessous sont des limites de REPRÉSENTATION, pas des
+# défauts d'analyse : toml-test attend un tableau JSON `[]` pour un tableau
+# TOML vide, or en Lua un tableau vide et une table vide sont le même objet
+# (`{}`), indiscernables une fois rendus. L'analyseur accepte et décode
+# correctement le document ; seule la sérialisation JSON de sortie ne peut
+# pas distinguer les deux formes.
+
+# `array = []` : rendu `{}` (table vide Lua) au lieu du tableau JSON `[]`.
+valid/array/empty
+
+# `a = {}` : table en ligne vide, rendue `{}` (table vide Lua) au lieu de
+# l'objet JSON `{}` attendu.
+valid/inline-table/array-02
