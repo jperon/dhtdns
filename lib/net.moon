@@ -19,7 +19,7 @@ parse_proc_if_inet6 = (content, if_name) ->
     return format_ipv6 fields[1]
   nil
 
-own_yggdrasil_ipv6 = (if_name = "tun0") ->
+own_ipv6 = (if_name = "tun0") ->
   file, err = io.open "/proc/net/if_inet6", "r"
   return nil unless file
   content = file\read "*a"
@@ -29,5 +29,5 @@ own_yggdrasil_ipv6 = (if_name = "tun0") ->
 return {
   format_ipv6: format_ipv6
   parse_proc_if_inet6: parse_proc_if_inet6
-  own_yggdrasil_ipv6: own_yggdrasil_ipv6
+  own_ipv6: own_ipv6
 }

@@ -325,7 +325,7 @@ requête avec pointeur de compression, réponse multi-réponses, nom inconnu.
 
 ## 11. net.moon
 
-`own_yggdrasil_ipv6(if_name) -> ipv6 | nil` : lit `/proc/net/if_inet6`, garde
+`own_ipv6(if_name) -> ipv6 | nil` : lit `/proc/net/if_inet6`, garde
 la ligne dont le nom d'interface == `if_name` (défaut `tun0`) et la portée
 globale (`scope == 00`). Utilisé si `[node] address` n'est pas fourni.
 

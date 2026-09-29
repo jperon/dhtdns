@@ -344,7 +344,7 @@ main = ->
     return
   assert config_path, "dhtdns: --config FILE requis"
   cfg = config.load config_path
-  cfg.node.address = cfg.node.address or net.own_yggdrasil_ipv6(cfg.node.if_name)
+  cfg.node.address = cfg.node.address or net.own_ipv6(cfg.node.if_name)
   assert cfg.node.address, "dhtdns: adresse locale introuvable sur " .. tostring(cfg.node.if_name)
   id = load_id cfg
   loop = transport.new_loop!
