@@ -157,8 +157,13 @@ Règles absolues :
   ils n'exécutent que `moonc -p` et `cosmo/embed.lua`, qui produisent du
   source Lua, donc la version de l'hôte ne change pas le binaire. Le Lua des
   tests (devShell, `dhtmod-lua.nix`) est `lua5_5`, comme le runtime embarqué.
-- Mesuré (builds de cette étape) : x86_64 3 188 248 o, aarch64 3 349 648 o,
-  armv7 2 918 364 o, chacun `--selftest` 17/17.
+- Les binaires sont strippés à la liaison (`-s` passé à `zig cc`) :
+  `dontStrip` reste actif car le strip de stdenv ne connaît pas les cibles
+  croisées. UPX (`upx --best`) n'est appliqué qu'à `.#static-armv7-upx` (flash
+  du routeur OpenWrt), **jamais** à `static-aarch64` (Android) ni aux
+  flavors serveurs.
+- Mesuré (builds de cette étape, strippés) : x86_64 517 224 o, aarch64 520 992 o,
+  armv7 503 004 o, armv7+UPX 215 116 o, chacun `--selftest` 17/17.
 
 ## APE et systemd
 
@@ -199,6 +204,8 @@ Règles absolues :
   dhtmod ; sortie définie seulement sur `x86_64-linux`, cf. `flake.nix`).
 - `nix build .#static-armv7` — binaire statique musl ARMv7 hard-float (Lua
   5.5 + dhtmod) via `zig cc` (sortie définie seulement sur `x86_64-linux`).
+- `nix build .#static-armv7-upx` — même binaire compressé UPX (routeur
+  OpenWrt ; sortie définie seulement sur `x86_64-linux`).
 - `cosmo/build.sh` — construire `dhtdns.com` hors Nix.
 - `cosmo/two-nodes.sh` — test de bout en bout à deux nœuds.
 - `cosmo/toml-test.sh` — conformité TOML 1.1 (toml-test 2.2.0).

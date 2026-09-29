@@ -46,6 +46,12 @@
             zigTarget = "arm-linux-musleabihf";
             zigCpu = "cortex_a15";
           };
+          # UPX-compressed for the OpenWrt router flash; never for Android.
+          static-armv7-upx = pkgs.callPackage ./static.nix {
+            zigTarget = "arm-linux-musleabihf";
+            zigCpu = "cortex_a15";
+            useUpx = true;
+          };
           cosmo = pkgs.callPackage ./cosmo.nix { cosmoccToolchain = cosmocc; };
           cosmo-aarch64 = pkgs.callPackage ./cosmo.nix {
             cosmoccToolchain = cosmocc;

@@ -11,8 +11,15 @@
 # Build tools (host Lua 5.5 interpreter, moonc) run during the build only,
 # are never linked into the binary, and only emit Lua *source* (embed.lua
 # embeds text, no bytecode), so the host version cannot change the binary.
+#
+# The link step passes `-s`: `dontStrip` must stay on (stdenv's strip does not
+# know the cross targets), so `zig cc` itself drops symbols and DWARF info.
+# `useUpx` additionally compresses the binary; it is only enabled for the
+# `.#static-armv7-upx` flavour (OpenWrt router flash), never for the servers.
+# (not named `upx`: callPackage would fill it with the `pkgs.upx` derivation)
 { lib, pkgs, zigTarget ? "x86_64-linux-musl"
 , zigCpu ? null
+, useUpx ? false
 , source ? ./. }:
 
 let
@@ -49,7 +56,8 @@ pkgs.stdenvNoCC.mkDerivation {
   version = "0.1.0";
   src = lib.cleanSource source;
   strictDeps = true;
-  nativeBuildInputs = [ pkgs.lua5_5 pkgs.lua5_5.pkgs.moonscript zig ];
+  nativeBuildInputs = [ pkgs.lua5_5 pkgs.lua5_5.pkgs.moonscript zig ]
+    ++ lib.optional useUpx pkgs.upx;
   dontConfigure = true;
   dontStrip = true;
   dontPatchELF = true;
@@ -78,7 +86,7 @@ pkgs.stdenvNoCC.mkDerivation {
       -o dhtdns \
       cosmo/lua_dhtdns.c cosmo/dhtmod.c embedded_sources.c \
       liblua.a \
-      -static -lm
+      -static -s -lm
 
     runHook postBuild
   '';
@@ -87,6 +95,7 @@ pkgs.stdenvNoCC.mkDerivation {
     runHook preInstall
     mkdir -p "$out/bin"
     cp dhtdns "$out/bin/dhtdns"
+    ${lib.optionalString useUpx ''upx --best -q "$out/bin/dhtdns"''}
     runHook postInstall
   '';
 
