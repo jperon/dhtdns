@@ -118,18 +118,34 @@ fichier de configuration (voir la section suivante) et à lancer le démon.
 ### Windows
 
 Sous Windows, dhtdns tourne comme un APE Cosmopolitan : un seul exécutable,
-sans dépendance. Deux prérequis : Yggdrasil installé et actif (l'interface
-`Yggdrasil` doit exposer une adresse en `200::/7`), et une invite PowerShell
-ouverte en administrateur.
+sans dépendance. Le démon est installé comme un vrai service Windows grâce à
+**WinSW** ([winsw/winsw](https://github.com/winsw/winsw)), le wrapper qui le
+lance sous le Gestionnaire de services.
 
-L'APE se construit sur une machine Nix :
+Deux prérequis : Yggdrasil installé et actif (le service `Yggdrasil` doit
+exposer une adresse en `200::/7`), et une invite PowerShell ouverte en
+administrateur.
+
+L'APE et le wrapper se construisent sur une machine Nix :
 
 ```console
 $ nix build .#cosmo
+$ nix build .#winsw
 ```
 
-Il faut ensuite copier sur la machine Windows deux fichiers : l'exécutable
-`result/bin/dhtdns.com` et le script `cosmo/install-windows.ps1`.
+`nix build .#winsw` produit `result/bin/winsw.exe` : le WinSW 2.12.0 x64
+autonome, au sha256
+`05b82d46ad331cc16bdc00de5c6332c1ef818df8ceefcd49c726553209b3a0da`. Il faut
+ensuite copier sur la machine Windows **trois** fichiers :
+
+| Sur la machine Nix | Sur le poste Windows |
+| --- | --- |
+| `result/bin/dhtdns.com` | `dhtdns.com` |
+| `cosmo/install-windows.ps1` | `install-windows.ps1` |
+| `result/bin/winsw.exe` | `winsw.exe` |
+
+Le script reconnaît `winsw.exe` comme `dhtdns-service.exe` à côté de lui, et
+`-WinswFile` permet de pointer un autre chemin.
 
 Le script installe tout, en une commande :
 
@@ -139,7 +155,8 @@ powershell -ExecutionPolicy Bypass -File C:\tmp\install-windows.ps1 -Name peron-
 
 Plusieurs pairs se passent séparés par des virgules dans une seule chaîne :
 `powershell -File` ne transmet pas de tableau. `-InstallDir` accepte un
-chemin contenant des espaces, par exemple `-InstallDir "C:\dhtdns test"`.
+chemin contenant des espaces, par exemple `-InstallDir "C:\dhtdns test"`. Les
+chemins sont échappés en XML, donc un `&` passe aussi.
 
 Sans `-PskFile` ni `-Psk`, le script réutilise la clé de groupe déjà présente
 dans le répertoire d'installation, ou en génère une et prévient qu'elle est
@@ -150,41 +167,64 @@ conservé tel quel, sauf `-Force`.
 
 Voici ce que le script installe :
 
-- une tâche planifiée `dhtdns` au démarrage, sous SYSTEM, avec 30 s de délai.
-  Elle lance `run.cmd`, qui boucle : si le processus s'arrête, il est relancé
-  5 s plus tard ;
+- le service Windows `dhtdns` : démarrage automatique **retardé**, dépend du
+  service `Yggdrasil`, relance 5 s après un échec, compteur d'échecs remis à
+  zéro toutes les heures ;
 - une règle de pare-feu ouvrant l'UDP 5354 en entrée ;
 - une règle NRPT pointant la zone `.y` vers `127.0.0.1` ;
 - le résolveur DNS local, à l'écoute sur `127.0.0.1:53`.
 
-Ni service Windows, ni port 8053. Le binaire ne dialogue pas avec le
-Gestionnaire de services, il ne peut donc pas être enregistré comme service :
-d'où la tâche planifiée et la boucle de relance. Et le client DNS de Windows
-(NRPT) n'interroge que le port 53, d'où `127.0.0.1:53` plutôt que le port
-8053 utilisé ailleurs.
+Le port 53, et non 8053 : le client DNS de Windows (NRPT) n'interroge que le
+port 53.
 
 L'adresse Yggdrasil est écrite explicitement dans `config.toml`. La détection
 automatique n'existe que sous Linux : elle lit `/proc/net/if_inet6`, absent sous
 Windows. Le script la récupère avec `Get-NetIPAddress` et échoue clairement si
 aucune adresse en `200::/7` n'est trouvée.
 
-Le processus s'appelle `dhtdns.com`. Pour l'arrêter à la main :
+Le service est écrit par WinSW dans `C:\dhtdns\dhtdns-service.xml`, à côté du
+wrapper `dhtdns-service.exe` — WinSW exige que le XML porte exactement le nom
+du binaire sans extension. Tous les chemins y dérivent de `-InstallDir`.
+
+Exploitation :
 
 ```powershell
-Stop-ScheduledTask dhtdns
-Get-Process | ? { $_.Name -match '^dhtdns' } | Stop-Process -Force
+Get-Service dhtdns
+C:\dhtdns\dhtdns-service.exe status
+C:\dhtdns\dhtdns-service.exe restart
+C:\dhtdns\dhtdns-service.exe stop
+C:\dhtdns\dhtdns-service.exe start
 ```
 
-Les journaux sont dans `out.log` et `err.log`, à côté du binaire. Pour
-retirer l'installation :
+Les journaux ne sont plus à côté du binaire : WinSW les écrit dans
+`C:\dhtdns\logs`, préfixés par le nom du wrapper.
+
+| Fichier | Contenu |
+| --- | --- |
+| `logs\dhtdns-service.out.log` | Sortie standard du démon |
+| `logs\dhtdns-service.err.log` | Sortie d'erreur du démon |
+| `logs\dhtdns-service.wrapper.log` | Journal du wrapper WinSW |
+
+Les journaux sont tournés par taille (`sizeThreshold` 10240, `keepFiles` 5).
+
+#### Migration depuis la tâche planifiée
+
+Les versions antérieures installaient une tâche planifiée `dhtdns` qui
+lançait `run.cmd`, lequel relançait le démon toutes les 5 s. Les deux
+mécanismes se disputeraient le port 5354. À l'installation, le script arrête
+et supprime cette tâche, et le dit. `run.cmd` n'est plus exécuté par rien :
+le script ne le supprime pas, il signale son chemin et laisse la décision à
+l'utilisateur.
+
+Pour retirer l'installation :
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File install-windows.ps1 -Uninstall
 ```
 
-`-Uninstall` supprime la tâche, la règle de pare-feu et la règle NRPT. Le
-répertoire d'installation n'est pas supprimé : la clé de groupe et
-`node.id` y restent.
+`-Uninstall` désenregistre le service, supprime la tâche planifiée `dhtdns`
+s'il en reste une, la règle de pare-feu et la règle NRPT. Le répertoire
+d'installation n'est pas supprimé : la clé de groupe et `node.id` y restent.
 
 ### Android
 
