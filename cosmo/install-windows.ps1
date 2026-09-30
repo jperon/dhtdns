@@ -207,7 +207,9 @@ function Stop-DhtdnsRunning {
         # suite tomberait sur un service en 'stop pending'.
         $r = Invoke-ServiceWrapper $wrapper 'stopwait'
         if ($r.Output) { Write-Host $r.Output }
-        Wait-ServiceStopped $ServiceId
+        # La valeur de retour est consommée ici : sans `$null =`, le $true
+        # partirait sur la sortie et s'afficherait chez l'utilisateur.
+        $null = Wait-ServiceStopped $ServiceId
     }
     # Reste éventuel : le démon `dhtdns.com` resté orphelin (ancien run.cmd,
     # ou arrêt incomplet). Le processus hôte `dhtdns-service.exe` n'est jamais
