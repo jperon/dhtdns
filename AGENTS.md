@@ -186,6 +186,63 @@ Règles absolues :
 - `variant = "static"` cible `pkgs.dhtdns-static` ; `pkgs.dhtdns` pointe
   désormais sur le même binaire statique (défaut du flake).
 
+## Installation Windows
+
+- L'installation Windows standard est un **service WinSW**, pas une tâche
+  planifiée. `cosmo/install-windows.ps1` copie le wrapper en
+  `<InstallDir>\dhtdns-service.exe`, écrit `<InstallDir>\dhtdns-service.xml`,
+  puis appelle `install` puis `start` (ou `restart`), en vérifiant le code de
+  sortie de chaque appel.
+- `nix build .#winsw` produit `result/bin/winsw.exe` : WinSW **2.12.0**, bundle
+  .NET x64 autonome, **18 243 033 octets**, sha256
+  `05b82d46ad331cc16bdc00de5c6332c1ef818df8ceefcd49c726553209b3a0da`.
+  `winsw.nix` est une dérivation fixed-output sur le modèle de `cosmocc.nix`
+  (licence MIT, `LICENSE.txt` du tag `v2.12.0` amont). La sortie `winsw` n'est
+  définie que sur `x86_64-linux`, comme `cosmocc` et les flavors statiques
+  croisées.
+- Règle WinSW : le XML de configuration doit s'appeler
+  `<nom du binaire sans extension>.xml` et être dans le même répertoire que le
+  binaire. C'est ce qui impose le nom `dhtdns-service.xml` ; renommer le
+  wrapper impose de renommer le XML.
+- Tous les chemins du XML dérivent de `-InstallDir` et sont échappés en XML
+  (`SecurityElement]::Escape`). Vérifié par aller-retour `[xml]` avec un
+  répertoire contenant `&`, `<`, `>` et `"` : `-InstallDir` accepte les espaces
+  **et** un `&`. Ne jamais interpoler un chemin brut dans le XML.
+- Ne plus créer de tâche planifiée ni de `run.cmd`. À l'installation, une tâche
+  planifiée `dhtdns` héritée est arrêtée et supprimée
+  (`Remove-LegacyScheduledTask`), sinon elle se dispute le port 5354 avec le
+  service ; `run.cmd` s'il subsiste est signalé et jamais supprimé.
+  `-Uninstall` nettoie les deux mécanismes et laisse le répertoire
+  d'installation (clé de groupe et `node.id`).
+- Isoler tout appel à un wrapper externe : abaisser `$ErrorActionPreference` le
+  temps de l'appel natif dans la fonction, puis lire `$LASTEXITCODE` (voir
+  `Invoke-ServiceWrapper`). Sous **Windows PowerShell 5.1**, `2>&1` sur une
+  commande native qui écrit sur stderr produit un ErrorRecord qui, sous
+  `$ErrorActionPreference = 'Stop'`, lève une exception terminante et rend
+  `$LASTEXITCODE` illisible ; sous PowerShell 7 le même code ne lève rien.
+  Mesuré sur 5.1.26100.9549 : un `& wrapper install 2>&1` sortant en 3 lève une
+  exception terminante, le correctif rend `Code = 3` avec stderr lisible et la
+  préférence du script inchangée. WinSW écrit `FATAL` et les traces d'exception
+  sur stderr : sans cette précaution, tout message d'erreur lisible est
+  inatteignable précisément quand `install` échoue. **Ne jamais présumer
+  `$LASTEXITCODE` lisible parce que le code tourne sous pwsh 7.**
+- Arrêt du service : `stop` est **asynchrone** chez WinSW, `stopwait` attend
+  l'arrêt réel. Arrêter par `stopwait`, attendre le statut `Stopped` avec une
+  borne, puis ne tuer que le démon `dhtdns.com` orphelin. Un `Stop-Process
+  -Force` sur `dhtdns-service.exe` tue l'hôte du service hors du contrôle du
+  SCM et peut laisser un service en `stop pending`, après quoi `uninstall` ou
+  `start` échoue. Plus de `Start-Sleep` à l'aveugle.
+- Ne pas casser : la PSK n'est ni affichée ni régénérée si le fichier existe,
+  et `icacls` la restreint à SYSTEM plus administrateurs ; `-Force` reste le
+  seul moyen de réécrire `config.toml` ; l'adresse Yggdrasil reste détectée par
+  `Get-NetIPAddress` sur `-Interface` (filtre `200::/7`) avec son message
+  d'erreur ; l'attente de disponibilité sur `127.0.0.1:53` reste à 20
+  tentatives d'une seconde, `::ffff:127.0.0.1` accepté.
+- Piège Nix : `nix build .#cosmo` puis `nix build .#winsw` **écrasent** le lien
+  `result`. Employer des liens de sortie distincts pour obtenir les deux
+  fichiers : `result-cosmo/bin/dhtdns.com` et `result-winsw/bin/winsw.exe`
+  coexistent.
+
 ## Hors périmètre
 
 - Ne pas toucher à `/opt/cosmo` (lecture seule).
@@ -199,6 +256,8 @@ Règles absolues :
 - `nix build .#default` — binaire statique musl de l'architecture hôte
   (= `.#static` sur x86_64-linux), Lua 5.5 + dhtmod.
 - `nix build .#cosmo` — APE x86_64 (build pur).
+- `nix build .#winsw` — wrapper WinSW 2.12.0 pour `install-windows.ps1`
+  (`result/bin/winsw.exe` ; sortie définie seulement sur `x86_64-linux`).
 - `nix build .#static` — binaire statique musl x86_64 (Lua 5.5 + dhtmod).
 - `nix build .#static-aarch64` — binaire statique musl aarch64 (Lua 5.5 +
   dhtmod ; sortie définie seulement sur `x86_64-linux`, cf. `flake.nix`).
