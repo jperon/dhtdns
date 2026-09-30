@@ -31,6 +31,10 @@
           cosmocc = pkgs.callPackage ./cosmocc.nix { };
         in {
           inherit cosmocc;
+          # WinSW 2.12.0 (x64 self-contained) is the standard Windows
+          # installation mechanism: `cosmo/install-windows.ps1` copies
+          # `bin/winsw.exe` as `dhtdns-service.exe` and registers the service.
+          winsw = pkgs.callPackage ./winsw.nix { };
           # Every static flavour links Lua 5.5 + dhtmod and is cross-built
           # with `zig cc` (musl + compiler-rt from the binary cache), so no
           # GCC cross toolchain, `pkgsCross` or `pkgsStatic` is evaluated.
@@ -76,6 +80,7 @@
         dhtdns-cosmo = self.packages.${prev.stdenv.hostPlatform.system}.cosmo;
         dhtdns-cosmo-aarch64 = self.packages.${prev.stdenv.hostPlatform.system}.cosmo-aarch64;
         dhtdns-cosmo-fat = self.packages.${prev.stdenv.hostPlatform.system}.cosmo-fat;
+        winsw = self.packages.${prev.stdenv.hostPlatform.system}.winsw;
       };
       nixosModules.default = import ./module.nix;
       devShells = forEachSystem (pkgs:
