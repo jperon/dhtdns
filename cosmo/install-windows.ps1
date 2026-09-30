@@ -148,8 +148,21 @@ function New-ServiceXml {
 
 function Invoke-ServiceWrapper {
     param([string]$Path, [string]$Verb)
-    $output = (& $Path $Verb 2>&1 | Out-String).Trim()
-    [pscustomobject]@{ Code = $LASTEXITCODE; Output = $output }
+    # Sous Windows PowerShell 5.1, la redirection `2>&1` d'une commande native
+    # qui écrit sur stderr produit un ErrorRecord : avec
+    # $ErrorActionPreference = 'Stop' l'appel lève une exception terminante
+    # et $LASTEXITCODE devient illisible — exactement le cas où WinSW échoue.
+    # L'assignation crée une variable locale à la fonction : la préférence du
+    # script n'est pas modifiée, et le finally rétablit la valeur locale même
+    # si l'appel natif lève une exception.
+    $ErrorActionPreference = 'Continue'
+    try {
+        $output = (& $Path $Verb 2>&1 | Out-String).Trim()
+        $code = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = 'Stop'
+    }
+    [pscustomobject]@{ Code = $code; Output = $output }
 }
 
 function Get-DhtdnsService {
@@ -164,19 +177,46 @@ function Remove-LegacyScheduledTask {
     return $true
 }
 
+function Wait-ServiceStopped {
+    param([string]$Name, [int]$TimeoutSeconds = 30)
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    while ((Get-Date) -lt $deadline) {
+        $service = Get-DhtdnsService
+        if (-not $service -or $service.Status -eq 'Stopped') { return $true }
+        Start-Sleep -Milliseconds 500
+    }
+    Write-Warning "Le service '$Name' est toujours '$((Get-DhtdnsService).Status)' après $TimeoutSeconds s : arrêt incomplet."
+    return $false
+}
+
+function Wait-ProcessGone {
+    param([string]$Name, [int]$TimeoutSeconds = 10)
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    while ((Get-Date) -lt $deadline) {
+        if (-not (Get-Process -Name $Name -ErrorAction SilentlyContinue)) { return }
+        Start-Sleep -Milliseconds 250
+    }
+}
+
 function Stop-DhtdnsRunning {
     param([string]$Dir)
     $wrapper = Join-Path $Dir "$WrapperName.exe"
     if ((Test-Path -LiteralPath $wrapper) -and (Get-DhtdnsService)) {
-        $r = Invoke-ServiceWrapper $wrapper 'stop'
+        # `stop` est asynchrone (il demande l'arrêt au SCM et rend la main) :
+        # `stopwait` attend l'arrêt réel, sinon `uninstall` ou `start` tout de
+        # suite tomberait sur un service en 'stop pending'.
+        $r = Invoke-ServiceWrapper $wrapper 'stopwait'
         if ($r.Output) { Write-Host $r.Output }
+        Wait-ServiceStopped $ServiceId
     }
-    # Les processus s'appellent dhtdns.com (le démon) et dhtdns-service.exe
-    # (le wrapper).
-    Get-Process -ErrorAction SilentlyContinue |
-        Where-Object { $_.Name -match '^dhtdns' } |
-        Stop-Process -Force -ErrorAction SilentlyContinue
-    Start-Sleep -Seconds 2
+    # Reste éventuel : le démon `dhtdns.com` resté orphelin (ancien run.cmd,
+    # ou arrêt incomplet). Le processus hôte `dhtdns-service.exe` n'est jamais
+    # tué hors du SCM : c'est lui qui l'arrête.
+    $orphan = Get-Process -Name 'dhtdns.com' -ErrorAction SilentlyContinue
+    if ($orphan) {
+        $orphan | Stop-Process -Force -ErrorAction SilentlyContinue
+        Wait-ProcessGone 'dhtdns.com'
+    }
 }
 
 if ($Uninstall) {

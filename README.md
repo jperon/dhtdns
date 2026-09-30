@@ -126,26 +126,27 @@ Deux prérequis : Yggdrasil installé et actif (le service `Yggdrasil` doit
 exposer une adresse en `200::/7`), et une invite PowerShell ouverte en
 administrateur.
 
-L'APE et le wrapper se construisent sur une machine Nix :
+L'APE et le wrapper se construisent sur une machine Nix, chacun avec son propre
+lien de sortie : deux `nix build` successifs écraseraient le lien `result`.
 
 ```console
-$ nix build .#cosmo
-$ nix build .#winsw
+$ nix build .#cosmo --out-link result-cosmo
+$ nix build .#winsw --out-link result-winsw
 ```
 
-`nix build .#winsw` produit `result/bin/winsw.exe` : le WinSW 2.12.0 x64
-autonome, au sha256
+`result-winsw/bin/winsw.exe` est le WinSW 2.12.0 x64 autonome, au sha256
 `05b82d46ad331cc16bdc00de5c6332c1ef818df8ceefcd49c726553209b3a0da`. Il faut
 ensuite copier sur la machine Windows **trois** fichiers :
 
 | Sur la machine Nix | Sur le poste Windows |
 | --- | --- |
-| `result/bin/dhtdns.com` | `dhtdns.com` |
+| `result-cosmo/bin/dhtdns.com` | `dhtdns.com` |
 | `cosmo/install-windows.ps1` | `install-windows.ps1` |
-| `result/bin/winsw.exe` | `winsw.exe` |
+| `result-winsw/bin/winsw.exe` | `winsw.exe` |
 
-Le script reconnaît `winsw.exe` comme `dhtdns-service.exe` à côté de lui, et
-`-WinswFile` permet de pointer un autre chemin.
+Le script cherche `dhtdns-service.exe`, puis `winsw.exe`, à côté de lui, et
+l'installe dans le répertoire d'installation sous le nom
+`dhtdns-service.exe`. `-WinswFile` permet de pointer un autre chemin.
 
 Le script installe tout, en une commande :
 
