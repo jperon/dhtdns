@@ -713,7 +713,7 @@ static int l_bind(lua_State *L) {
      famille : sans lui, le socket IPv6 double pile capterait le trafic IPv4
      et le bind AF_INET échouerait en EADDRINUSE. */
   int v6only = 0;
-  if (lua_gettop(L) >= 4) {
+  if (lua_gettop(L) >= 4 && !lua_isnil(L, 4)) {
     luaL_checktype(L, 4, LUA_TTABLE);
     lua_getfield(L, 4, "v6only");
     v6only = lua_toboolean(L, -1);

@@ -4,10 +4,23 @@ dhtmod = require "dhtmod"
 
 POLLIN = 1
 
+-- Famille déduite d'un littéral d'adresse : crochets ou deux-points -> inet6,
+-- quad pointé -> inet. Tout le reste (inconnu) reste inet6, comportement
+-- historique : le bind ou sendto échouera avec une erreur explicite.
+family_of = (address) ->
+  text = tostring(address or "")
+  return "inet6" if text\match "^%[" or text\find(":", 1)
+  return "inet" if text\match "^%d+%.%d+%.%d+%.%d+$"
+  "inet6"
+
 parse_addr = (address) ->
-  ip, port = address\match "^%[([^%]]+)%]:(%d+)$"
+  text = tostring(address or "")
+  ip, port = text\match "^%[([^%]]+)%]:(%d+)$"
+  if ip and port
+    return { ip: ip, port: tonumber(port), family: "inet6" }
+  ip, port = text\match "^(%d+%.%d+%.%d+%.%d+):(%d+)$"
   return nil unless ip and port
-  { ip: ip, port: tonumber port }
+  { ip: ip, port: tonumber(port), family: "inet" }
 
 new_timers = (now_fn) ->
   timers = {}
@@ -54,12 +67,16 @@ new_loop = ->
   timers = new_timers -> dhtmod.now!
 
   loop = {}
-  loop.add_udp = (ip, port, callback) =>
-    fd, err = dhtmod.socket_udp!
+  -- `family` (optionnel) est déduit du littéral `ip` ; `opts.v6only` impose un
+  -- socket AF_INET6 strictement IPv6, indispensable quand deux sockets partagent
+  -- le même port, une par famille (sinon le bind AF_INET échoue en EADDRINUSE).
+  loop.add_udp = (ip, port, callback, family, opts) =>
+    family = family or family_of ip
+    fd, err = dhtmod.socket_udp family
     assert fd, err
-    ok, bind_err = dhtmod.bind fd, ip, port
+    ok, bind_err = dhtmod.bind fd, ip, port, opts
     assert ok, bind_err
-    handle = { fd: fd }
+    handle = { fd: fd, family: family }
     fds[fd] = { events: POLLIN, callback: ->
       data, source = dhtmod.recvfrom fd
       callback data, source if data
@@ -100,4 +117,4 @@ new_loop = ->
     true
   loop
 
-return { parse_addr: parse_addr, new_loop: new_loop }
+return { parse_addr: parse_addr, family_of: family_of, new_loop: new_loop }
