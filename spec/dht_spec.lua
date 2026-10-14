@@ -739,4 +739,16 @@ describe("dht", function()
     assert.is_not_nil(m4:find_contact(p4.addr))
     assert.is_nil(m4:find_contact(p6.addr))
   end)
+
+  it("donne au nœud le socket de sa famille déclarée", function()
+    local loop = transport.new_loop()
+    -- `bind_ip` en quad pointé : sans transmission de la famille, le socket
+    -- serait AF_INET et les pairs IPv6 injoignables, là où l'historique
+    -- bindait « 127.0.0.1 » en adresse mapped sur un socket AF_INET6.
+    local node6 = dht.new { loop = loop, session = wire.new_session(string.rep("1", 32)), id = id("b0"), bind_ip = "127.0.0.1", bind_port = 0, family = "inet6" }
+    local node4 = dht.new { loop = loop, session = wire.new_session(string.rep("2", 32)), id = id("c0"), bind_ip = "::", bind_port = 0, family = "inet" }
+    assert.are.equal("inet6", node6.handle.family)
+    assert.are.equal("inet", node4.handle.family)
+    loop:stop()
+  end)
 end)

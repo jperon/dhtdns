@@ -331,12 +331,12 @@ requête avec pointeur de compression, réponse multi-réponses, nom inconnu.
 la ligne dont le nom d'interface == `if_name` (défaut `tun0`) et la portée
 globale (`scope == 00`). Utilisé si `[node] address` n'est pas fourni.
 
-`own_ipv4(peers) -> "ipv4:port" | nil` : miroir pour l'IPv4, sans `/proc`
+`own_ipv4(peers) -> "a.b.c.d" | nil` : miroir pour l'IPv4, sans `/proc`
 (aucun équivalent portable) : pour chaque peer configuré de la forme
 `"ipv4:port"`, un socket `inet` **connecté** révèle l'adresse source locale
 (`connect` + `getsockname`, sans envoyer un octet) ; le premier connect réussi
-gagne. `format_ipv4(raw) -> "a.b.c.d"` : forme canonique RFC 5952 (quad
-pointé) depuis 4 octets.
+gagne, et seule l'adresse est rendue (sans port). `format_ipv4(raw) -> "a.b.c.d"` :
+forme canonique RFC 5952 (quad pointé) depuis 4 octets.
 
 ## 12. transport.moon — boucle d'événements
 

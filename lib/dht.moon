@@ -565,7 +565,12 @@ new = (opts) ->
         node\on_datagram data, endpoint
       else
         node\on_datagram frame, src
-    node.handle = node.loop\add_udp(opts.bind_ip, opts.bind_port, dispatch)
+    -- La famille du socket est celle du nœud : sans elle, un `bind_ip` en
+    -- quad pointé (« 127.0.0.1 ») déduirait `inet` et couperait les pairs
+    -- IPv6, là où l'historique bindait l'adresse en mapped sur un socket
+    -- AF_INET6. Le bind C traduit déjà « :: » en « 0.0.0.0 » sur un socket
+    -- AF_INET, l'inverse (« 127.0.0.1 » sur AF_INET6) restant mapped.
+    node.handle = node.loop\add_udp(opts.bind_ip, opts.bind_port, dispatch, opts.family)
   node.addr = node.handle\local_addr()
   node
 

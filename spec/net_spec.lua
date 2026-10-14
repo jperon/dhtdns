@@ -26,8 +26,9 @@ describe("net", function()
     assert.is_nil(net.own_ipv4({}))
     assert.is_nil(net.own_ipv4({ "[2001:db8::1]:5354" }))
     -- Sur loopback, l'adresse source locale pour 127.0.0.1 est 127.0.0.1.
+    -- L'adresse est rendue seule (sans port), comme own_ipv6.
     local addr = net.own_ipv4({ "127.0.0.1:5354" })
     assert.is_truthy(addr)
-    assert.are.equal("127.0.0.1", addr:match("^(%d+%.%d+%.%d+%.%d+):"))
+    assert.are.equal("127.0.0.1", addr)
   end)
 end)

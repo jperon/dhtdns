@@ -99,8 +99,8 @@ publish = (node, store_obj, cfg, id, state, local_address, local_address4) ->
     table.insert services, service
   values = records.build {
     host: cfg.host.name
-    address: opts.address
-    address4: opts.address4
+    address: local_address
+    address4: local_address4
     origin: id
     ttl: cfg.dns.ttl
     services: services
@@ -366,9 +366,9 @@ main = ->
   id = load_id cfg
   loop = transport.new_loop!
   -- Un socket par famille en usage (une seule famille dans les configurations
-  -- historiques : l'invariant « un socket » reste vrai). `families` est déduit
-  -- des groupes, inet6 en premier pour que `mux.handle` reste le socket
-  -- historique.
+  -- historiques : l'invariant « un socket » reste vrai). `families` suit
+  -- l'ordre des groupes ; chaque nœud publiant son adresse depuis le handle
+  -- de sa famille, `mux.handle` (première famille) n'est qu'informatif.
   families = {}
   seen_families = {}
   for g in *cfg.groups
@@ -376,8 +376,8 @@ main = ->
     if not seen_families[family]
       seen_families[family] = true
       families[#families + 1] = family
-  if not seen_families["inet6"]
-    families[#families + 1] = "inet6"
+  -- Aucun groupe inet6 : pas de socket inet6 — une configuration purement
+  -- IPv4 n'ouvre qu'un socket AF_INET.
   mux = dht.new_mux {
     loop: loop
     bind_ip: cfg.node.listen
@@ -493,4 +493,4 @@ main = ->
   loop\run!
 
 main! if is_main
-{ :main, :parse_args, :load_id, :pick_group }
+{ :main, :parse_args, :load_id, :pick_group, :publish }

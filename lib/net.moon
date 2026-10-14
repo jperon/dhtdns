@@ -34,11 +34,15 @@ own_ipv6 = (if_name = "tun0") ->
 -- Miroir de `own_ipv6` pour l'IPv4, sans /proc (aucun équivalent portable) :
 -- pour chaque pair configuré (forme `ipv4:port`), un socket `inet` connecté
 -- révèle l'adresse source locale ; le premier connect réussi gagne.
+-- `local_addr_for` rend un endpoint « ipv4:port » : on n'en garde que
+-- l'adresse, comme `own_ipv6` rend une adresse seule.
 own_ipv4 = (peers) ->
   for _, peer in ipairs peers or {}
     ip, port = tostring(peer or "")\match "^(%d+%.%d+%.%d+%.%d+):(%d+)$"
     continue unless ip and port
-    addr = dhtmod.local_addr_for "inet", ip, tonumber port
+    endpoint = dhtmod.local_addr_for "inet", ip, tonumber port
+    continue unless endpoint
+    addr = endpoint\match "^(%d+%.%d+%.%d+%.%d+):"
     return addr if addr
   nil
 

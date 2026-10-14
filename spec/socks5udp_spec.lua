@@ -123,7 +123,7 @@ describe("socks5udp", function()
     assert.are.equal("192.168.1.20:5354", endpoint)
   end)
 
-  it("décapsule IPv6 et IPv4 indifférement via ATYP", function()
+  it("décapsule IPv6 et IPv4 indifféremment via ATYP", function()
     local v6 = assert(socks5udp.wrap("[2001:db8::1]:5354", "x"))
     local v4 = assert(socks5udp.wrap("10.0.0.9:8053", "y"))
     local d6, e6 = socks5udp.unwrap(v6)
