@@ -4,13 +4,15 @@ dhtmod = require "dhtmod"
 
 POLLIN = 1
 
--- Famille déduite d'un littéral d'adresse : crochets ou deux-points -> inet6,
--- quad pointé -> inet. Tout le reste (inconnu) reste inet6, comportement
--- historique : le bind ou sendto échouera avec une erreur explicite.
+-- Famille déduite d'un littéral d'adresse ou d'endpoint : crochets ou
+-- deux-points -> inet6, quad pointé (éventuellement suivi de « :port ») ->
+-- inet. Tout le reste (inconnu) reste inet6, comportement historique : le
+-- bind ou sendto échouera avec une erreur explicite.
 family_of = (address) ->
   text = tostring(address or "")
   return "inet6" if text\match "^%[" or text\find(":", 1)
-  return "inet" if text\match "^%d+%.%d+%.%d+%.%d+$"
+  ip = text\match("^(%d+%.%d+%.%d+%.%d+)$") or text\match("^(%d+%.%d+%.%d+%.%d+):(%d+)$")
+  return "inet" if ip
   "inet6"
 
 parse_addr = (address) ->

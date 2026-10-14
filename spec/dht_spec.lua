@@ -661,4 +661,82 @@ describe("dht", function()
       end
     end
   end)
+
+  it("ouvre un socket par famille et les fait cohabiter sur le même port", function()
+    -- Deux familles sur le même port : le socket AF_INET6 est créé en
+    -- IPV6_V6ONLY, sinon le bind AF_INET échouerait en EADDRINUSE (le AF_INET6
+    -- avec V6ONLY=0 capte aussi le trafic IPv4-mappé). `add_udp` assert le
+    -- bind : si la cohabitation échoue, le test échoue ici.
+    local dhtmod = require "dhtmod"
+    local probe = dhtmod.socket_udp("inet6")
+    dhtmod.bind(probe, "127.0.0.1", 0)
+    local free_port = tonumber(dhtmod.local_addr(probe):match(":(%d+)$"))
+    dhtmod.close(probe)
+    local loop = transport.new_loop()
+    local mux = dht.new_mux { loop = loop, bind_ip = "::", bind_port = free_port, families = { "inet6", "inet" } }
+    assert.are.equal(2, #mux.families)
+    assert.are.equal("inet6", mux.families[1])
+    assert.are.equal("inet", mux.families[2])
+    assert.is_not_nil(mux.handles["inet6"])
+    assert.is_not_nil(mux.handles["inet"])
+    -- bind_for_family : « :: » sur le socket inet devient « 0.0.0.0 ».
+    assert.are.equal("0.0.0.0", mux.handles["inet"]:local_addr():match("^(%d+%.%d+%.%d+%.%d+):"))
+    -- Les deux sockets écoutent le même port.
+    local port6 = mux.handles["inet6"]:local_addr():match(":(%d+)$")
+    assert.are.equal(port6, mux.handles["inet"]:local_addr():match(":(%d+)$"))
+    loop:stop()
+  end)
+
+  it("donne à chaque nœud le handle de sa famille", function()
+    local loop = transport.new_loop()
+    local mux = dht.new_mux { loop = loop, bind_ip = "::", bind_port = 0, families = { "inet6", "inet" } }
+    local n6 = mux:add { id = id("a0"), session = wire.new_session(string.rep("1", 32)), family = "inet6" }
+    local n4 = mux:add { id = id("a0"), session = wire.new_session(string.rep("2", 32)), family = "inet" }
+    assert.are.equal("inet6", n6.family)
+    assert.are.equal("inet", n4.family)
+    assert.are.equal(mux.handles["inet6"].fd, n6.handle.fd)
+    assert.are.equal(mux.handles["inet"].fd, n4.handle.fd)
+    loop:stop()
+  end)
+
+  it("refuse une famille sans socket dans le mux", function()
+    local loop = transport.new_loop()
+    local mux = dht.new_mux { loop = loop, bind_ip = "::", bind_port = 0, families = { "inet6" } }
+    assert.has_error(function()
+      mux:add { id = id("a0"), session = wire.new_session(string.rep("1", 32)), family = "inet" }
+    end)
+    loop:stop()
+  end)
+
+  it("aiguille chaque famille vers son groupe sur deux sockets", function()
+    local loop = transport.new_loop()
+    local mux = dht.new_mux { loop = loop, bind_ip = "::", bind_port = 0, families = { "inet6", "inet" } }
+    local m6 = mux:add { id = id("a0"), session = wire.new_session(string.rep("1", 32)), family = "inet6" }
+    local m4 = mux:add { id = id("a0"), session = wire.new_session(string.rep("2", 32)), family = "inet" }
+    -- Pair IPv6 : pingue le socket IPv6 du mux, n'est connu que du groupe inet6.
+    local p6 = dht.new { loop = loop, session = wire.new_session(string.rep("1", 32)), id = id("b0"), bind_ip = "::1", bind_port = 0 }
+    -- Pair IPv4 : pingue le socket IPv4 du mux, n'est connu que du groupe inet.
+    local p4 = dht.new { loop = loop, session = wire.new_session(string.rep("2", 32)), id = id("c0"), bind_ip = "127.0.0.1", bind_port = 0, family = "inet" }
+    -- Les sockets du mux écoutent sur l'adresse non spécifiée (« :: » /
+    -- 0.0.0.0) : on pingue donc par loopback, sur le port de chaque socket.
+    local addr6 = "[::1]:" .. mux.handles["inet6"]:local_addr():match(":(%d+)$")
+    local addr4 = "127.0.0.1:" .. mux.handles["inet"]:local_addr():match(":(%d+)$")
+    local seen = {}
+    loop:add_timer(0, function()
+      p6:ping(addr6, function(response)
+        seen.p6 = response ~= nil and response.t == "pong"
+        p4:ping(addr4, function(response2)
+          seen.p4 = response2 ~= nil and response2.t == "pong"
+          loop:stop()
+        end)
+      end)
+    end)
+    loop:add_timer(5, function() loop:stop() end)
+    loop:run()
+    assert.are.same({ p6 = true, p4 = true }, seen)
+    assert.is_not_nil(m6:find_contact(p6.addr))
+    assert.is_nil(m6:find_contact(p4.addr))
+    assert.is_not_nil(m4:find_contact(p4.addr))
+    assert.is_nil(m4:find_contact(p6.addr))
+  end)
 end)

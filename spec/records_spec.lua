@@ -94,6 +94,24 @@ describe("records", function()
     assert.are.equal(1, extra.records[1].type)
     assert.are.equal("\10\0\0\9", crypto.hex_decode(extra.records[1].rdata))
   end)
+  it("publie le nom principal en A seul quand address est absente (SPEC §5)", function()
+    -- Un groupe « inet » n'a pas d'IPv6 : le rrset du nom porte un A, et
+    -- l'AAAA est omis (SPEC.md §5 : « selon les champs présents »).
+    local values = records.build { host = "peron", address4 = "192.168.1.20", origin = string.rep("a", 40), ttl = 300 }
+    local rrset = values[records.key "peron"]
+    assert.are.equal("rrset", rrset.kind)
+    assert.are.equal(1, #rrset.records)
+    assert.are.equal(1, rrset.records[1].type)
+    assert.are.equal("\192\168\1\20", crypto.hex_decode(rrset.records[1].rdata))
+  end)
+  it("publie le nom principal en A et AAAA quand les deux sont présents", function()
+    local values = records.build { host = "peron", address = "200:1:db8::1", address4 = "192.168.1.20", origin = string.rep("a", 40), ttl = 300 }
+    local rrset = values[records.key "peron"]
+    assert.are.equal(2, #rrset.records)
+    assert.are.equal(28, rrset.records[1].type)
+    assert.are.equal(1, rrset.records[2].type)
+    assert.are.equal("\192\168\1\20", crypto.hex_decode(rrset.records[2].rdata))
+  end)
   it("encode les utilitaires", function()
     assert.are.equal(16, #records.encode_aaaa "200:1:db8::1")
     assert.are.equal(4, #records.encode_txt { a = "b" })

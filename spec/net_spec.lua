@@ -12,4 +12,22 @@ describe("net", function()
     assert.are.equal("::1", net.format_ipv6(string.rep("0", 31) .. "1"))
     assert.are.equal("2001:db8::1", net.format_ipv6("20010db8" .. string.rep("0", 23) .. "1"))
   end)
+
+  it("formate les adresses IPv4 en quad pointé sans crochets", function()
+    assert.are.equal("192.168.1.20", net.format_ipv4("\192\168\1\20"))
+    assert.are.equal("0.0.0.0", net.format_ipv4("\0\0\0\0"))
+    assert.are.equal("255.255.255.255", net.format_ipv4("\255\255\255\255"))
+    assert.is_nil(net.format_ipv4("\1\2\3"))
+    assert.is_nil(net.format_ipv4("192.168.1.20"))
+  end)
+
+  it("découvre l'adresse IPv4 locale par socket connecté", function()
+    -- Aucun pair : rien à connecter, nil.
+    assert.is_nil(net.own_ipv4({}))
+    assert.is_nil(net.own_ipv4({ "[2001:db8::1]:5354" }))
+    -- Sur loopback, l'adresse source locale pour 127.0.0.1 est 127.0.0.1.
+    local addr = net.own_ipv4({ "127.0.0.1:5354" })
+    assert.is_truthy(addr)
+    assert.are.equal("127.0.0.1", addr:match("^(%d+%.%d+%.%d+%.%d+):"))
+  end)
 end)
