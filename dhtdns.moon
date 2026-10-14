@@ -92,13 +92,14 @@ self_service = (cfg, id) ->
 -- `state` (optionnel) reçoit le nombre de nœuds atteints par la dernière
 -- publication : `state.reached`, remis à 0 au début de chaque cycle et
 -- porté au maximum des `count` rapportés par les `put`.
-publish = (node, store_obj, cfg, id, state) ->
+publish = (node, store_obj, cfg, id, state, local_address, local_address4) ->
   services = { self_service cfg, id }
   for service in *cfg.services or {}
     table.insert services, service
   values = records.build {
     host: cfg.host.name
-    address: cfg.node.address
+    address: opts.address
+    address4: opts.address4
     origin: id
     ttl: cfg.dns.ttl
     services: services
@@ -176,13 +177,18 @@ resolve = ->
   g = pick_group cfg, name
   loop = transport.new_loop!
   id = crypto.hex_encode crypto.random_bytes 20
+  resolve_family = g.address_family or "inet6"
+  resolve_bind = cfg.node.listen
+  if resolve_family == "inet" and transport.family_of(resolve_bind) == "inet6"
+    resolve_bind = "0.0.0.0"
   node = dht.new {
     loop: loop
     session: wire.new_session g.psk_bin
     id: id
-    bind_ip: cfg.node.listen
+    bind_ip: resolve_bind
     bind_port: 0
-    socks5_udp: cfg.node.socks5_udp
+    family: resolve_family
+    socks5_udp: g.socks5_udp
     verbose: verbose
   }
   done = false
@@ -344,16 +350,26 @@ main = ->
     return
   assert config_path, "dhtdns: --config FILE requis"
   cfg = config.load config_path
-  cfg.node.address = cfg.node.address or net.own_ipv6(cfg.node.if_name)
-  assert cfg.node.address, "dhtdns: adresse locale introuvable sur " .. tostring(cfg.node.if_name)
   id = load_id cfg
   loop = transport.new_loop!
-  -- Un seul socket pour tous les groupes : le multiplexeur aiguille chaque
-  -- trame vers le groupe qui sait la déchiffrer.
+  -- Un socket par famille en usage (une seule famille dans les configurations
+  -- historiques : l'invariant « un socket » reste vrai). `families` est déduit
+  -- des groupes, inet6 en premier pour que `mux.handle` reste le socket
+  -- historique.
+  families = {}
+  seen_families = {}
+  for g in *cfg.groups
+    family = g.address_family or "inet6"
+    if not seen_families[family]
+      seen_families[family] = true
+      families[#families + 1] = family
+  if not seen_families["inet6"]
+    families[#families + 1] = "inet6"
   mux = dht.new_mux {
     loop: loop
     bind_ip: cfg.node.listen
     bind_port: cfg.node.port
+    families: families
     socks5_udp: cfg.node.socks5_udp
     verbose: verbose
   }
@@ -370,20 +386,36 @@ main = ->
     store_obj = store.new state_dir .. "/store.json"
     store_ok, store_err = pcall store_obj.load
     io.stderr\write "dhtdns: store.json ignoré : " .. tostring(store_err) .. "\n" unless store_ok
-    node = mux\add { id: id, session: wire.new_session g.psk_bin }
+    -- Adresse locale propre au groupe : un groupe « inet » publie un A, un
+    -- groupe « inet6 » publie son AAAA. Explicite dans la config, sinon
+    -- découverte par socket connecté vers un pair du groupe (astuce du
+    -- socket connecté : `getsockname` révèle l'adresse source locale, sans
+    -- envoyer un octet).
+    family = g.address_family or "inet6"
+    local_address = nil
+    local_address4 = nil
+    if family == "inet"
+      local_address4 = cfg.node.address4 or net.own_ipv4(g.peers)
+      assert local_address4, "dhtdns: adresse IPv4 locale introuvable (config node.address4 ou peers joignables)"
+    else
+      local_address = cfg.node.address or net.own_ipv6(cfg.node.if_name)
+      assert local_address, "dhtdns: adresse locale introuvable sur " .. tostring(cfg.node.if_name)
+    node = mux\add { id: id, session: wire.new_session g.psk_bin, family: family, socks5_udp: g.socks5_udp }
     -- État de publication : `reached` = nœuds atteints par la dernière
     -- publication. Un pair-contact appris par un `ping` entrant ne prouve pas
     -- que notre dernière publication est partie : on s'en sert pour republicier.
     publish_state = { reached: 0 }
+    do_publish = ->
+      publish node, store_obj, cfg, id, publish_state, local_address, local_address4
     node\set_configured g.peers
     peers_path = state_dir .. "/peers.json"
     saved = peers.load peers_path
     bootstrap_addrs = dht.bootstrap_addrs g.peers, saved
-    publish node, store_obj, cfg, id, publish_state
+    do_publish!
     r = resolver.new dht: node, store: store_obj, zone: g.zone, ttl: cfg.dns.ttl, loop: loop
     republish = nil
     republish = =>
-      publish node, store_obj, cfg, id, publish_state
+      do_publish!
       loop\add_timer cfg.dns.ttl / 2, republish
     loop\add_timer cfg.dns.ttl / 2, republish
     -- tick périodique : purge les contacts morts et l'entrepôt, et rattrape la
@@ -407,11 +439,11 @@ main = ->
       node\refresh!
       tick_count += 1
       if #bootstrap_addrs > 0 and node\stats!.contacts < node.k
-        node\bootstrap bootstrap_addrs, -> publish node, store_obj, cfg, id, publish_state
+        node\bootstrap bootstrap_addrs, -> do_publish!
       else if #g.peers > 0 and tick_count % 5 == 0
         node\bootstrap g.peers, ->
       else if publish_state.reached == 0
-        publish node, store_obj, cfg, id, publish_state
+        do_publish!
       loop\add_timer 60, tick
     loop\add_timer 60, tick
     -- Sauvegarde périodique de l'état : entrepôt puis table de routage. Ré-armée
@@ -429,7 +461,7 @@ main = ->
     loop\add_timer 30, save_state
     -- Republier dès la fin du bootstrap : la publication initiale ci-dessus
     -- n'atteint personne, la table de routage étant vide avant le bootstrap.
-    node\bootstrap bootstrap_addrs, -> publish node, store_obj, cfg, id, publish_state
+    node\bootstrap bootstrap_addrs, -> do_publish!
     io.stderr\write "groupe " .. g.zone .. " : " .. #(g.peers or {}) .. " pair(s) configuré(s)\n" if verbose
     r
   resolvers = {}
@@ -437,9 +469,14 @@ main = ->
     table.insert resolvers, start_group g, i
   multi = resolver.new_multi resolvers
   dns_handle = nil
-  dns_handle = loop\add_udp cfg.dns.listen, cfg.dns.port, (data, src) ->
+  dns_family = cfg.dns.address_family or transport.family_of(cfg.dns.listen)
+  dns_listen = cfg.dns.listen
+  if dns_family == "inet" and transport.family_of(dns_listen) == "inet6"
+    dns_listen = "0.0.0.0"
+  dns_handle = loop\add_udp dns_listen, cfg.dns.port, ((data, src) ->
     multi\handle_async data, (response) ->
       loop\sendto dns_handle, response, src if response
+  ), dns_family
   loop\run!
 
 main! if is_main
