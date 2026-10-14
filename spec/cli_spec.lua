@@ -130,3 +130,19 @@ describe("CLI dhtdns : selftest sur un noyau sans IPv6", function()
     assert.is_true(result)
   end)
 end)
+
+describe("CLI dhtdns : rendu des enregistrements par resolve", function()
+  local cli = require "dhtdns"
+
+  it("rend un A en quad pointé (pas l'hex du rdata)", function()
+    -- Mesuré sur la Kobo Mini : `resolve kobo 1` affichait « 0a23087b », l'hex
+    -- brut du rdata, faute d'une branche pour le type 1 dans `show_record`.
+    local line = cli.show_record({ type = 1, rdata = "0a23087b" }, 1, "y")
+    assert.are.equal("10.35.8.123", line)
+  end)
+
+  it("rend un AAAA en texte", function()
+    local line = cli.show_record({ type = 28, rdata = "20010db8000000000000000000000001" }, 28, "y")
+    assert.are.equal("2001:db8::1", line)
+  end)
+end)

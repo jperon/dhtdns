@@ -65,7 +65,7 @@ Règles absolues :
 
 ## Tests
 
-- Garder `busted spec` vert : **221 tests** après toute modification (182
+- Garder `busted spec` vert : **223 tests** après toute modification (182
   historiques + 38 IPv4 : endpoints sans crochets, cadrage SOCKS5 ATYP=1,
   famille par groupe, mux multi-famille, `own_ipv4`, `address4`,
   publication de l'adresse locale). La
@@ -184,6 +184,27 @@ Règles absolues :
   extension`, cortex_a8 donne `VFPv3` + `NEONv1` et **aucun** `Tag_DIV_use`.
   Ne jamais « simplifier » les deux flavors en un seul triplet : OpenWrt
   ipq806x a besoin de cortex_a15, la Kobo ne le supporte pas.
+- **Kobo Mini, déploiement réel mesuré** (binaire `static-armv7-kobo`, noyau
+  `2.6.35.3-850-gbc67621+`, `# CONFIG_IPV6 is not set`) :
+  - L'interface **`lo` est DOWN** sur cette machine : `ifconfig lo` sort sans
+    drapeau `UP`, `/proc/net/route` n'a pas d'entrée `127.0.0.0`, et
+    `127.0.0.1` route par la passerelle (`ip route get 127.0.0.1` → `via
+    <passerelle> dev eth0`). Conséquence : `bind 127.0.0.1` rend
+    `EADDRNOTAVAIL`, donc le service DNS (`[dns] listen = "127.0.0.1"`)
+    échoue tant qu'on ne fait pas `ifconfig lo up` — à faire avant le
+    lancement (le plugin s'en charge). Le `--selftest` le signale par un
+    `[SKIP] ... (interface lo non montée ? ifconfig lo up)` au lieu d'échouer.
+  - Avec `lo` monté, `--selftest` rend **15 passed, 0 failed, 5 skipped** (les
+    cinq skips sont les checks IPv6, légitimes : pas d'`AF_INET6` sur ce
+    noyau).
+  - Bout en bout en mode `address_family = "inet"` sur l'IP réelle
+    (`10.35.8.123`) : deux démons se trouvent, `peers.json` contient
+    `10.35.8.123:<port>`, `resolve kobo 1` rend `10.35.8.123`, et une vraie
+    requête DNS `A` sur le listener (`nc -u -w3 127.0.0.1 <port dns>`, question
+    `\x04kobo\x01y\x00` type 1) répond avec le rdata `0a 23 08 7b`.
+  - `dhtmod.local_addr_for "inet", "127.0.0.1", port` rend alors l'adresse de
+    `eth0` (pas `127.0.0.1`) : c'est le comportement attendu de la découverte
+    d'adresse, le selftest ne vérifie donc que la **forme** `a.b.c.d:port`.
 - `lua.a` est assemblé depuis `cosmo/third_party/lua` (mêmes fichiers que
   `cosmo/build-lua.sh`) par `zig ar`. Les outils hôte (interpréteur
   `pkgs.lua5_5` et `moonc` de `pkgs.lua5_5.pkgs.moonscript`, aussi bien pour
@@ -289,7 +310,7 @@ Règles absolues :
 ## Commandes utiles
 
 - `moonc -p` — précompiler un `.moon` vers stdout.
-- `nix develop -c busted spec` — suite de tests Lua 5.5 + dhtmod (221).
+- `nix develop -c busted spec` — suite de tests Lua 5.5 + dhtmod (223).
 - `nix build .#default` — binaire statique musl de l'architecture hôte
   (= `.#static` sur x86_64-linux), Lua 5.5 + dhtmod.
 - `nix build .#cosmo` — APE x86_64 (build pur).
