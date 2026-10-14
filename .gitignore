@@ -27,3 +27,7 @@ state.*
 # Éditeurs
 *.swp
 .DS_Store
+# core dumps qemu (contrôles négatifs)
+core
+core.*
+qemu_*.core
