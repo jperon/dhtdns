@@ -292,7 +292,10 @@ Quelques précisions :
   l'interface `if_name`.
 - `group.psk` permet de donner la clé directement dans le fichier, comme
   alternative à `group.psk_file`.
-- Une adresse IPv6 s'écrit entre crochets dans `peers` : `"[fd00::42]:5354"`.
+- Une adresse IPv6 s'écrit entre crochets dans `peers` : `"[fd00::42]:5354"` ;
+  une adresse IPv4 s'écrit en quad pointé, sans crochets :
+  `"192.168.1.20:5354"`. Un groupe `address_family = "inet"` ne accepte que
+  cette seconde forme (voir `config.example.toml`).
 - Le `name` d'un service est le libellé DNS-SD tel qu'il sera publié, par
   exemple `_http._tcp` pour un enregistrement interrogeable en
   `_http._tcp.y`.
@@ -329,7 +332,8 @@ prend alors la forme `[[groups]]`.
 
 ### Passerelle SOCKS5 UDP
 
-`node.socks5_udp = "[ipv6]:port"` (validé dans `lib/config.moon`, utilisé
+`node.socks5_udp = "[ipv6]:port"` ou `"ipv4:port"` (validé dans
+`lib/config.moon`, utilisé
 dans `lib/dht.moon`) fait envoyer toute la sortie de la DHT, encapsulée au
 format datagramme SOCKS5 (RFC 1928 §7), à cette passerelle locale ; la socket
 DHT n'accepte alors que les datagrammes venant de cette passerelle.
@@ -478,7 +482,8 @@ l'exécuter.
 - `lib/socks5udp.moon` : encapsulation des datagrammes DHT au format SOCKS5
   (RFC 1928 §7), en pur Lua partagé par les deux backends.
 - `lib/resolver.moon` : résolution locale, DHT et cache.
-- `lib/net.moon` : formatage et conversion des adresses IPv6.
+- `lib/net.moon` : formatage et conversion des adresses IPv6, et découverte
+  de l'adresse IPv4 locale par socket connecté.
 - `lib/fs.moon` : accès au système de fichiers et nom d'hôte.
 
 ## Sécurité

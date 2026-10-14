@@ -65,9 +65,10 @@ Règles absolues :
 
 ## Tests
 
-- Garder `busted spec` vert : **216 tests** après toute modification (182
-  historiques + 34 IPv4 : endpoints sans crochets, cadrage SOCKS5 ATYP=1,
-  famille par groupe, mux multi-famille, `own_ipv4`, `address4`). La
+- Garder `busted spec` vert : **220 tests** après toute modification (182
+  historiques + 38 IPv4 : endpoints sans crochets, cadrage SOCKS5 ATYP=1,
+  famille par groupe, mux multi-famille, `own_ipv4`, `address4`,
+  publication de l'adresse locale). La
   suite tourne sous **Lua 5.5 + dhtmod** via `nix develop -c busted spec` : le
   devShell fournit `lua5_5.withPackages { busted, moonscript, luafilesystem }`,
   `dhtmod.so` (`packages.<sys>.dhtmod-lua`) est sur `LUA_CPATH`, et
@@ -103,11 +104,17 @@ Règles absolues :
   (lignes 106-110). Zones deux à deux distinctes et non chevauchantes, PSK
   toutes différentes (lignes 174-177) ; `[group]` + `[dns] zone` reste la
   forme mono-groupe, qui remplit `groups[1]`.
-- Une DHT par groupe sur un **socket unique** : `dht.new_mux` (`lib/dht.moon`)
-  n'ouvre qu'un `add_udp`, le dispatch reste inchangé et le format filaire ne
-  porte aucun identifiant de groupe. L'aiguillage se fait en **essaiant chaque
-  session dans l'ordre**, la mauvaise PSK échouant sur le MAC sans effet de
-  bord. Ne pas introduire d'identifiant de groupe en clair dans la trame.
+- Une DHT par groupe sur **un socket par famille en usage** :
+  `dht.new_mux` (`lib/dht.moon`) ouvre un `add_udp` par famille déclarée
+  (`[[groups]] address_family`, hérité de `[node] address_family`) ; avec une
+  seule famille — toutes les configurations d'aujourd'hui — il y a toujours
+  exactement un socket, donc l'invariant reste vrai. Le dispatch d'un socket
+  n'essaie que les nœuds de sa famille et le format filaire ne porte aucun
+  identifiant de groupe : l'aiguillage se fait en **essayant chaque session
+  dans l'ordre**, la mauvaise PSK échouant sur le MAC sans effet de bord. À
+  deux familles sur le même port, le socket `AF_INET6` est créé en
+  `IPV6_V6ONLY` (sinon `EADDRINUSE`). Ne pas introduire d'identifiant de
+  groupe en clair dans la trame.
 - DNS aiguillé par zone : `resolver.new_multi` (`lib/resolver.moon`) route la
   requête vers le premier résolveur dont la zone contient le nom. Les zones se
   comparent par `sub`/longueur (`zone_suffix` dans `lib/config.moon`, même
@@ -181,8 +188,10 @@ Règles absolues :
 ## Lanceur natif (`cosmo/lua_dhtdns.c`)
 
 - Les builds Lua 5.5/dhtmod (`.#default`/`static*`, `cosmo`) passent par
-  `cosmo/lua_dhtdns.c` : `dhtmod` mappe les littéraux IPv4 sur un socket
-  `AF_INET6`, et leur `--selftest` binde et échange bien via `127.0.0.1`.
+  `cosmo/lua_dhtdns.c` : sur son socket `AF_INET6` (famille par défaut),
+  `dhtmod` mappe les littéraux IPv4 en adresse IPv4-mapped et leur
+  `--selftest` binde et échange bien via `127.0.0.1` ; un groupe
+  `address_family = "inet"` ouvre en plus un socket `AF_INET` (IPv4 natif).
 
 ## Module NixOS
 
@@ -257,7 +266,7 @@ Règles absolues :
 ## Commandes utiles
 
 - `moonc -p` — précompiler un `.moon` vers stdout.
-- `nix develop -c busted spec` — suite de tests Lua 5.5 + dhtmod (216).
+- `nix develop -c busted spec` — suite de tests Lua 5.5 + dhtmod (220).
 - `nix build .#default` — binaire statique musl de l'architecture hôte
   (= `.#static` sur x86_64-linux), Lua 5.5 + dhtmod.
 - `nix build .#cosmo` — APE x86_64 (build pur).
