@@ -56,6 +56,13 @@
             zigCpu = "cortex_a15";
             useUpx = true;
           };
+          # Kobo Mini (Freescale i.MX50x, Cortex-A8): same hard-float
+          # triplet as OpenWrt but tuned `-mcpu=cortex_a8`, i.e. ARMv7-A +
+          # VFPv3 without the integer division instructions of cortex_a15.
+          static-armv7-kobo = pkgs.callPackage ./static.nix {
+            zigTarget = "arm-linux-musleabihf";
+            zigCpu = "cortex_a8";
+          };
           cosmo = pkgs.callPackage ./cosmo.nix { cosmoccToolchain = cosmocc; };
           cosmo-aarch64 = pkgs.callPackage ./cosmo.nix {
             cosmoccToolchain = cosmocc;
