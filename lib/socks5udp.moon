@@ -110,9 +110,36 @@ format_ipv6 = (raw) ->
     parts[#parts + 1] = hex groups[j]
   table.concat(parts, ":")
 
+-- Analyse une adresse IPv4 littérale en 4 octets big-endian. Formes refusées :
+-- autre chose qu'un quad pointé (un IPv6 littéral contient des `:`).
+parse_ipv4 = (text) ->
+  return nil unless type(text) == "string"
+  return nil if text\find(":", 1)
+  pieces = {}
+  for piece in text\gmatch "[^%.]+"
+    pieces[#pieces + 1] = piece
+  return nil unless #pieces == 4
+  bytes = {}
+  for i = 1, 4
+    piece = pieces[i]
+    return nil unless (piece\match "^%d+$") and tonumber(piece) <= 255
+    bytes[i] = string.char(tonumber piece)
+  table.concat(bytes)
+
+-- Forme canonique d'une IPv4 (4 octets) : quad pointé, sans crochets.
+format_ipv4 = (raw) ->
+  return nil unless type(raw) == "string" and #raw == 4
+  parts = {}
+  for i = 1, 4
+    parts[i] = tostring string.byte raw, i
+  table.concat(parts, ".")
+
 split_endpoint = (text) ->
   return nil, nil unless type(text) == "string"
   ip, port = text\match "^%[([^%]]+)%]:(%d+)$"
+  if ip and port
+    return ip, tonumber port
+  ip, port = text\match "^(%d+%.%d+%.%d+%.%d+):(%d+)$"
   return nil, nil unless ip and port
   ip, tonumber port
 
@@ -120,19 +147,33 @@ wrap = (endpoint, data) ->
   ip, port = split_endpoint endpoint
   return nil, "endpoint invalide" unless ip and port
   return nil, "port invalide" if port < 0 or port > 65535
-  return nil, "adresse invalide" unless parse_ipv6 ip
+  raw = parse_ipv6 ip
+  if raw
+    header = string.char(0, 0, 0, 4) .. raw .. string.char((math.floor(port / 256)) % 256, port % 256)
+    return header .. data
+  raw = parse_ipv4 ip
+  return nil, "adresse invalide" unless raw
   return nil, "données invalides" unless type(data) == "string"
-  header = string.char(0, 0, 0, 4) .. parse_ipv6(ip) .. string.char((math.floor(port / 256)) % 256, port % 256)
+  header = string.char(0, 0, 0, 1) .. raw .. string.char((math.floor(port / 256)) % 256, port % 256)
   header .. data
 
 unwrap = (frame) ->
-  return nil unless type(frame) == "string" and #frame >= 22
+  return nil unless type(frame) == "string" and #frame >= 8
   return nil unless (string.byte(frame, 1) == 0) and (string.byte(frame, 2) == 0)
   return nil unless string.byte(frame, 3) == 0
-  return nil unless string.byte(frame, 4) == 4
-  raw = frame\sub 5, 20
-  port = string.byte(frame, 21) * 256 + string.byte(frame, 22)
-  data = frame\sub 23
-  data, "[" .. format_ipv6(raw) .. "]:" .. tostring(port)
+  atyp = string.byte(frame, 4)
+  if atyp == 4
+    return nil unless #frame >= 22
+    raw = frame\sub 5, 20
+    port = string.byte(frame, 21) * 256 + string.byte(frame, 22)
+    data = frame\sub 23
+    return data, "[" .. format_ipv6(raw) .. "]:" .. tostring(port)
+  else if atyp == 1
+    return nil unless #frame >= 10
+    raw = frame\sub 5, 8
+    port = string.byte(frame, 9) * 256 + string.byte(frame, 10)
+    data = frame\sub 11
+    return data, format_ipv4(raw) .. ":" .. tostring(port)
+  nil
 
-{ :parse_ipv6, :format_ipv6, :split_endpoint, :wrap, :unwrap }
+{ :parse_ipv6, :format_ipv6, :parse_ipv4, :format_ipv4, :split_endpoint, :wrap, :unwrap }
