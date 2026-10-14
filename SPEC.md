@@ -72,7 +72,9 @@ dhtdns/
   différentes publient donc sous la même clé et se résolvent mutuellement.
   Le préfixe `v2:` ne sert qu'à séparer ce format du précédent, qui
   hachait le nom pleinement qualifié : les deux formats sont incompatibles.
-- **adresse** : chaîne `"[<ipv6>]:<port>"` (IPv6 toujours entre crochets).
+- **adresse** : chaîne `"[<ipv6>]:<port>"` (IPv6 toujours entre crochets) ou
+  `"<ipv4>:<port>"` (quad pointé, sans crochets). Les deux formes sont
+  non ambiguës : les crochets sont réservés à l'IPv6.
 - **psk** : 32 octets, fourni en hex (64 caractères) ou lu depuis un fichier.
 
 ## 4. crypto.moon
@@ -329,15 +331,24 @@ requête avec pointeur de compression, réponse multi-réponses, nom inconnu.
 la ligne dont le nom d'interface == `if_name` (défaut `tun0`) et la portée
 globale (`scope == 00`). Utilisé si `[node] address` n'est pas fourni.
 
+`own_ipv4(peers) -> "ipv4:port" | nil` : miroir pour l'IPv4, sans `/proc`
+(aucun équivalent portable) : pour chaque peer configuré de la forme
+`"ipv4:port"`, un socket `inet` **connecté** révèle l'adresse source locale
+(`connect` + `getsockname`, sans envoyer un octet) ; le premier connect réussi
+gagne. `format_ipv4(raw) -> "a.b.c.d"` : forme canonique RFC 5952 (quad
+pointé) depuis 4 octets.
+
 ## 12. transport.moon — boucle d'événements
 
-Socket UDP IPv6 non bloquante via FFI (`socket`, `bind`, `recvfrom`, `sendto`,
-`fcntl`, `setsockopt`) ; boucle `poll(2)` FFI.
+Socket UDP non bloquante via FFI (`socket`, `bind`, `recvfrom`, `sendto`,
+`fcntl`, `setsockopt`) ; boucle `poll(2)` FFI. Un socket par famille
+(`inet6` ou `inet`) : la famille est déduite du littéral d'adresse
+(`transport.family_of`) ou passée explicitement.
 
 ```
 loop = transport.new_loop()
-loop\add_udp(addr, port, on_datagram) -> handle   -- bind + enregistrement
-loop\sendto(handle, data, addr)                    -- addr "[ipv6]:port"
+loop:add_udp(addr, port, on_datagram, family?, opts?) -> handle
+loop\sendto(handle, data, addr)                    -- addr = endpoint §3
 loop\add_timer(delay_s, callback) -> timer_id
 loop\cancel_timer(timer_id)
 loop\add_fd(fd, events, callback)                  -- pour le DNS TCP
@@ -348,6 +359,30 @@ loop\stop()
 `poll` est appelé avec un timeout = temps jusqu'au prochain timer (0 si
 échéance passée, -1 si aucun timer). Les datagrammes reçus sont décodés et
 transmis à `on_datagram(data, src_addr)`.
+
+`transport.parse_addr(endpoint) -> { ip, port, family } | nil` analyse les deux
+ formes d'endpoint (§3). `opts.v6only` impose un socket `AF_INET6` strictement
+IPv6 (`IPV6_V6ONLY`), indispensable quand deux sockets de familles différentes
+partagent le même port : sans lui, le `AF_INET6` avec `V6ONLY=0` capterait
+aussi le trafic IPv4-mappé et le bind IPv4 échouerait en `EADDRINUSE`.
+`dhtmod.local_addr_for(family, ip, port)` renvoie l'adresse source locale
+(`connect` + `getsockname`) d'une famille donnée — la primitive derrière
+`own_ipv4`.
+
+## 12 bis. socks5udp.moon — encapsulation SOCKS5 UDP
+
+En pur Lua (sans primitive native), partagée par tous les builds. Le
+datagramme est précédé d'un en-tête RFC 1928 §7 :
+
+- pair IPv6 : `00 00 00 04` + 16 octets + port (2 octets) — 22 octets,
+  format historique, inchangé ;
+- pair IPv4 : `00 00 00 01` + 4 octets + port (2 octets) — 10 octets,
+  forme standard SOCKS-5 pour IPv4.
+
+`unwrap` accepte les deux ATYP ; un ATYP inconnu (3 = domaine) est rejeté
+proprement (`nil`), comme le ferait un pair ancien ne connaissant que ATYP=4.
+`split_endpoint` analyse les deux formes d'endpoint (§3) ; `wrap`/`unwrap`
+restent des fonctions pures, testables sans réseau.
 
 ## 13. store.moon
 
@@ -392,6 +427,15 @@ expirées) ; `store\put(key, value)` ; `store\delete(key)` ;
   bonne liste.
 - Toute réponse doit être authentifiée (déjà garanti par la trame) et
   provenir de l'adresse du nœud interrogé (transaction id associé).
+- Multiplexeur `dht.new_mux` : **un socket par famille en usage** (une seule
+  famille — toutes les configurations historiques — donne toujours exactement
+  un socket, l'invariant documenté reste vrai). Le format filaire ne porte
+  aucun identifiant de groupe : le dispatch d'un socket n'essaie que les nœuds
+  de sa famille, chaque session à la mauvaise PSK échouant sur le MAC sans
+  effet de bord. À deux familles sur le même port, le socket `AF_INET6` est
+  créé en `IPV6_V6ONLY` (§12). `mux.add(node_opts)` prend un `family`
+  (défaut `inet6`) ; `mux.handle` reste le handle de la première famille
+  (compatibilité).
 
 ## 15. resolver.moon
 
@@ -477,7 +521,11 @@ id_file = "/var/lib/dhtdns/node.id"
 if_name = "tun0"
 listen = "::"
 port = 5354
+address_family = "inet6"       # "inet6" (défaut) | "inet"
 # address = "200:..."         # optionnel ; sinon détecté sur if_name
+# address4 = "192.168.1.20"   # optionnel (inet) ; sinon découverte par
+                              # socket connecté vers un peer du groupe
+# socks5_udp = "127.0.0.1:1080" # optionnel ; doit être de la famille du groupe
 
 [group]
 psk_file = "/var/lib/dhtdns/psk"
@@ -508,6 +556,20 @@ txt = { path = "/" }
 `config.load(path) -> cfg` ; `cfg.zone`, `cfg.host_fqdn`, `cfg.hosts`, etc.
 Vérifier la présence d'une PSK, la validité des adresses de peers,
 l'unicité des noms de services.
+
+**Famille d'adresses par groupe.** `[node] address_family` vaut `"inet6"`
+(défaut) ou `"inet"` ; `[[groups]] address_family` est optionnel et hérite de
+` `[node]`. Un endpoint a une famille : les `peers` d'un groupe et sa
+`socks5_udp` doivent être de la famille du groupe (erreur explicite sinon).
+L'adresse locale est propre au groupe — un groupe `inet` publie un `A`, un
+groupe `inet6` publie son `AAAA` — et sert à un réseau ou une machine
+**purement IPv4** : le démon ouvre un socket `AF_INET`, joindre ses pairs en
+IPv4, fait tourner la DHT, publie et résout (dont des `A`) et sert la zone en
+DNS, sans perdre la moindre fonctionnalité IPv6 (une seule famille = un
+socket, comme historiquement). Le service DNS hérite de `[node]` quand celui-ci
+est explicite, sinon sa famille est déduite de `dns.listen`. L'adresse locale
+IPv4 se découvre par socket connecté vers un pair configuré (§11), ou se
+déclare par `[node] address4`.
 
 ### `[[groups]]` — plusieurs groupes
 

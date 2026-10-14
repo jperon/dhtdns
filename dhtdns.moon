@@ -7,6 +7,7 @@ if script
 
 crypto = require "lib.crypto"
 config = require "lib.config"
+socks5udp = require "lib.socks5udp"
 wire = require "lib.wire"
 store = require "lib.store"
 dht = require "lib.dht"
@@ -329,6 +330,18 @@ selftest = ->
   tc_response = dns.build_response q_tc, many, 0
   tc_bit = math.floor(string.byte(tc_response, 3) / 2) % 2 == 1
   check "DNS troncature TC sans EDNS (<= 512 octets, bit TC)", #tc_response <= 512 and tc_bit, tostring(#tc_response) .. " octets, TC=" .. tostring(tc_bit)
+
+  -- Découverte d'adresse par socket connecté (IPv4 pur, sans /proc) :
+  -- connect + getsockname, aucun octet émis.
+  la_text = dhtmod.local_addr_for "inet", "127.0.0.1", 5354
+  check "local_addr_for (inet, 127.0.0.1)", type(la_text) == "string" and la_text\match("^127%.0%.0%.1:%d+$") ~= nil, tostring la_text
+
+  -- Aller-retour wrap/unwrap SOCKS5 en ATYP=1 (IPv4) : la forme standard
+  -- pour un pair IPv4, reçue proprement par unwrap (ATYP inconnu = rejet).
+  wrapped4 = socks5udp.wrap "127.0.0.1:5354", "selftest-socks5-v4"
+  check "SOCKS5 ATYP=1 : en-tête 00 00 00 01 + 4 octets + port", type(wrapped4) == "string" and #wrapped4 == 10 + 18 and string.byte(wrapped4, 4) == 1, tostring(#wrapped4)
+  unwrapped4, udp_endpoint = socks5udp.unwrap wrapped4
+  check "SOCKS5 ATYP=1 : unwrap rend données et endpoint", unwrapped4 == "selftest-socks5-v4" and udp_endpoint == "127.0.0.1:5354", tostring(udp_endpoint)
 
   io.write "selftest: " .. passed .. " passed, " .. failed .. " failed\n"
   failed == 0

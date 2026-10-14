@@ -9,11 +9,19 @@ listen = "::"
 port = 5354
 # address = "200:..."           # optionnel ; sinon détecté sur if_name
 # socks5_udp = "[::1]:5355"     # passerelle SOCKS5 UDP locale (mode proxy)
+# address_family = "inet6"      # "inet6" (défaut) ou "inet" : un groupe « inet"
+#                               # tourne sur un réseau purement IPv4 — socket
+#                               # AF_INET, pairs en « ipv4:port », publication
+#                               # d'un A. Hérité par chaque [[groups]] quand
+#                               # celui-ci ne le précise pas.
+# address4 = "192.168.1.5"      # optionnel (inet) ; sinon découverte par
+#                               # socket connecté vers un pair du groupe
 
 [group]
 psk_file = "/var/lib/dhtdns/psk"
 # psk = "<64 hex>"             # alternative à psk_file
 peers = []
+# peers = [ "192.168.1.20:5354" ] # forme IPv4 : quad pointé, sans crochets
 
 [dns]
 listen = "127.0.0.1"
@@ -31,11 +39,18 @@ ttl = 300
 # zone = "y"                      # premier groupe : le groupe principal
 # psk_file = "/var/lib/dhtdns/psk"
 # peers = []
+# address_family = "inet6"        # optionnel, hérite de [node]
 #
 # [[groups]]
 # zone = "famille"
 # psk_file = "/var/lib/dhtdns/psk-famille"
 # peers = [ "[200::1]:5354" ]
+#
+# [[groups]]
+# zone = "v4"                     # groupe purement IPv4 : pairs en
+# address_family = "inet"         # « ipv4:port », un socket AF_INET séparé
+# psk_file = "/var/lib/dhtdns/psk-v4"
+# peers = [ "192.168.1.20:5354" ]
 
 [host]
 name = "peron"                  # label simple sans point ; FQDN = "<name>.<zone>"

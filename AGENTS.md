@@ -65,7 +65,9 @@ Règles absolues :
 
 ## Tests
 
-- Garder `busted spec` vert : **182 tests** après toute modification. La
+- Garder `busted spec` vert : **216 tests** après toute modification (182
+  historiques + 34 IPv4 : endpoints sans crochets, cadrage SOCKS5 ATYP=1,
+  famille par groupe, mux multi-famille, `own_ipv4`, `address4`). La
   suite tourne sous **Lua 5.5 + dhtmod** via `nix develop -c busted spec` : le
   devShell fournit `lua5_5.withPackages { busted, moonscript, luafilesystem }`,
   `dhtmod.so` (`packages.<sys>.dhtmod-lua`) est sur `LUA_CPATH`, et
@@ -78,9 +80,12 @@ Règles absolues :
   ligne finaux de chaque cas et vérifie que les valides rendent la même sortie
   et que les invalides restent rejetés.
 - Couche Cosmo : `nix build .#cosmo` (build pur), puis `--selftest`
-  (**17/17**), puis `cosmo/two-nodes.sh` (**PASS**).
+  (**20/20**), puis `cosmo/two-nodes.sh` (**PASS**). Les 3 checks IPv4
+  ajoutés (socket `AF_INET` + `connect`/`getsockname` via
+  `dhtmod.local_addr_for`, aller-retour `wrap`/`unwrap` ATYP=1) s'y
+  ajoutent aux 17 historiques.
 - Couche statique Lua 5.5/dhtmod : `nix build .#static` puis `--selftest`
-  (**17/17**), puis `cosmo/two-nodes.sh <out>/bin/dhtdns` (**PASS**).
+  (**20/20**), puis `cosmo/two-nodes.sh <out>/bin/dhtdns` (**PASS**).
   `.#static-aarch64` et `.#static-armv7` passent le même `--selftest` via
   `qemu-aarch64` et `qemu-arm` (`nix-shell -p qemu`).
 - `cosmo/two-groups.sh <binaire>` — bout en bout à **trois** nœuds : A sert
@@ -163,7 +168,7 @@ Règles absolues :
   du routeur OpenWrt), **jamais** à `static-aarch64` (Android) ni aux
   flavors serveurs.
 - Mesuré (builds de cette étape, strippés) : x86_64 517 224 o, aarch64 520 992 o,
-  armv7 503 004 o, armv7+UPX 170 300 o, chacun `--selftest` 17/17.
+  armv7 503 004 o, armv7+UPX 170 300 o, chacun `--selftest` 20/20.
 
 ## APE et systemd
 
@@ -252,7 +257,7 @@ Règles absolues :
 ## Commandes utiles
 
 - `moonc -p` — précompiler un `.moon` vers stdout.
-- `nix develop -c busted spec` — suite de tests Lua 5.5 + dhtmod (182).
+- `nix develop -c busted spec` — suite de tests Lua 5.5 + dhtmod (216).
 - `nix build .#default` — binaire statique musl de l'architecture hôte
   (= `.#static` sur x86_64-linux), Lua 5.5 + dhtmod.
 - `nix build .#cosmo` — APE x86_64 (build pur).

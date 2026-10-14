@@ -5,6 +5,8 @@ transport = require "lib.transport"
 
 -- Un endpoint est "[<ipv6>]:<port>" (crochets réservés à l'IPv6) ou
 -- "<ipv4>:<port>" (quad pointé, sans crochets).
+local valid_ipv4
+
 valid_peer = (peer) ->
   text = tostring(peer or "")
   return true if text\match "^%[[^%]]+]:%d+$"
@@ -196,7 +198,7 @@ load = (path) ->
       gpeers = entry.peers or {}
       for gpeer in *gpeers
         assert valid_peer(gpeer), "config: adresse peer invalide: " .. tostring(gpeer)
-        gip = tostring(gpeer)\match "^%[([^%]]+)%]:%d+$" or tostring(gpeer)\match "^(%d+%.%d+%.%d+%.%d+):%d+$"
+        gip = tostring(gpeer)\match("^%[([^%]]+)%]:%d+$") or tostring(gpeer)\match("^(%d+%.%d+%.%d+%.%d+):%d+$")
         gpeer_family = if gip and not gip\find(":", 1) then "inet" else "inet6"
         assert gpeer_family == gfamily, "config: groups[" .. i .. "] : peer " .. tostring(gpeer) .. " de famille " .. gpeer_family .. " pour un groupe " .. gfamily
       gsocks = entry.socks5_udp or node.socks5_udp
