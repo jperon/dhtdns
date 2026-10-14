@@ -1,5 +1,6 @@
 records = require "lib.records"
 socks5udp = require "lib.socks5udp"
+transport = require "lib.transport"
 
 response_types =
   pong: true
@@ -108,14 +109,19 @@ accept_value = (old, new, now) ->
   return new if new.origin == old.origin and (new.ts or 0) >= (old.ts or 0)
   nil
 
--- Adresse de la passerelle SOCKS5 normalisée en forme canonique RFC 5952
--- (les DHT comparent les adresses en texte) ; nil si absente.
+-- Adresse de la passerelle SOCKS5 normalisée en forme canonique (RFC 5952
+-- pour l'IPv6, quad pointé sans crochets pour l'IPv4 — les DHT comparent les
+-- adresses en texte) ; nil si absente, valeur telle quelle si non reconnue.
 normalize_socks5 = (value) ->
   return nil if value == nil or value == ""
   ip, port = socks5udp.split_endpoint value
-  raw = ip and socks5udp.parse_ipv6 ip
+  return value unless ip and port
+  raw = socks5udp.parse_ipv6 ip
   if raw
     return "[" .. socks5udp.format_ipv6(raw) .. "]:" .. tostring(port)
+  raw = socks5udp.parse_ipv4 ip
+  if raw
+    return socks5udp.format_ipv4(raw) .. ":" .. tostring(port)
   value
 
 new = (opts) ->
@@ -544,6 +550,7 @@ new = (opts) ->
 
   node.loop = opts.loop
   node.session = opts.session
+  node.family = opts.family or "inet6"
   node.socks5_udp = normalize_socks5 opts.socks5_udp
   if opts.handle
     -- Socket partagé avec d'autres groupes (multiplexeur) : ce n'est pas à ce
@@ -562,44 +569,78 @@ new = (opts) ->
   node.addr = node.handle\local_addr()
   node
 
--- Multiplexeur : UN SEUL socket UDP pour plusieurs groupes (une PSK par
--- groupe), les pairs des autres groupes ne connaissant que ce port. Le format
--- filaire ne porte aucun identifiant de groupe : on essaie donc chaque session
--- dans l'ordre, et une session à la mauvaise PSK échoue sur le MAC sans aucun
--- effet de bord (`wire.open` ne mémorise le nonce qu'après le MAC).
+-- Multiplexeur : un socket UDP par famille en usage (une PSK par groupe),
+-- les pairs des autres groupes ne connaissant que ce port. Le format filaire
+-- ne porte aucun identifiant de groupe : on essaie donc chaque session dans
+-- l'ordre, et une session à la mauvaise PSK échoue sur le MAC sans aucun effet
+-- de bord (`wire.open` ne mémorise le nonce qu'après le MAC). Avec une seule
+-- famille — toutes les configurations d'aujourd'hui — il y a toujours
+-- exactement un socket, donc l'invariant historique reste vrai.
+-- `opts.families` (optionnel, défaut `{ "inet6" }`) liste les familles en
+-- jeu ; à deux familles sur le même port, le socket IPv6 est créé en
+-- IPV6_V6ONLY pour que les deux binds cohabitent (sinon EADDRINUSE).
 new_mux = (opts) ->
   assert opts.loop, "loop requis"
+  families = opts.families or { "inet6" }
+  assert type(families) == "table" and #families > 0, "mux: familles requises"
+  multi = #families > 1
+  for f in *families
+    assert f == "inet6" or f == "inet", "mux: famille inconnue: " .. tostring(f)
   mux =
     nodes: {}
+    families: families
     verbose: opts.verbose or false
   mux.socks5_udp = normalize_socks5 opts.socks5_udp
 
-  dispatch = (frame, src) ->
-    data = frame
-    endpoint = src
-    if mux.socks5_udp
-      return unless src == mux.socks5_udp
-      data, endpoint = socks5udp.unwrap frame
-      return unless data
-    for _, node in ipairs mux.nodes
-      payload = node\open_frame data
-      if payload
-        node\on_payload payload, endpoint
-        return true
-    if mux.verbose
-      io.stderr\write "dht: trame ignorée (aucun groupe)\n"
-    false
+  -- Adresse à binder pour une famille quand `listen` n'est pas de sa famille
+  -- (« :: » sur un socket inet devient « 0.0.0.0 », et réciproquement).
+  bind_for_family = (family, listen) ->
+    return listen if transport.family_of(listen) == family
+    if family == "inet"
+      "0.0.0.0"
+    else
+      "::"
 
-  mux.handle = opts.loop\add_udp(opts.bind_ip, opts.bind_port, dispatch)
-  mux.addr = mux.handle\local_addr()
+  -- Une closure par famille : le socket n'essaie que les nœuds de sa famille
+  -- (lus dans `mux.nodes` au moment de l'appel, donc les ajouts postérieurs
+  -- sont vus).
+  handles = {}
+  for f in *families
+    dispatch = (frame, src) ->
+      data = frame
+      endpoint = src
+      if mux.socks5_udp
+        return unless src == mux.socks5_udp
+        data, endpoint = socks5udp.unwrap frame
+        return unless data
+      for _, node in ipairs mux.nodes
+        continue unless node.family == f
+        payload = node\open_frame data
+        if payload
+          node\on_payload payload, endpoint
+          return true
+      if mux.verbose
+        io.stderr\write "dht: trame ignorée (famille " .. f .. ")\n"
+      false
+    bind_ip = bind_for_family f, opts.bind_ip
+    bind_opts = { v6only: true } if multi
+    handles[f] = opts.loop\add_udp bind_ip, opts.bind_port, dispatch, f, bind_opts
+  mux.handles = handles
+  -- Compatibilité : `mux.handle` reste le handle de la première famille
+  -- (historiquement l'unique socket IPv6).
+  mux.handle = handles[families[1]]
+  mux.addr = mux.handle\local_addr!
 
   -- Appelée en méthode (`mux:add{...}`) : le nœud est donc le second argument.
   mux.add = (node_opts) =>
+    family = (node_opts or {}).family or "inet6"
+    assert handles[family], "mux: famille sans socket: " .. tostring(family)
     copied = {}
     for key, value in pairs node_opts or {}
       copied[key] = value
     copied.loop = opts.loop
-    copied.handle = mux.handle
+    copied.handle = handles[family]
+    copied.family = family
     copied.socks5_udp = opts.socks5_udp
     copied.verbose = opts.verbose if copied.verbose == nil
     node = new copied
