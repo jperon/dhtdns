@@ -89,6 +89,12 @@ Règles absolues :
   (**20/20**), puis `cosmo/two-nodes.sh <out>/bin/dhtdns` (**PASS**).
   `.#static-aarch64` et `.#static-armv7` passent le même `--selftest` via
   `qemu-aarch64` et `qemu-arm` (`nix-shell -p qemu`).
+- `cosmo/two-nodes-ipv4.sh <binaire>` — bout en bout **purement IPv4** : deux
+  démons `address_family = "inet"` sur `127.0.0.1`, publication et résolution
+  d'un `A` au travers de la DHT, aucun socket IPv6 ouvert. Doit afficher
+  `two-nodes-ipv4: PASS`. Même script pour deux familles dans un seul
+  processus : deux sockets (AF_INET + AF_INET6 en `IPV6_V6ONLY`) sur le même
+  port, un groupe par famille.
 - `cosmo/two-groups.sh <binaire>` — bout en bout à **trois** nœuds : A sert
   les groupes `x` (PSK1) et `z` (PSK2), B le seul groupe `x` (pair A), C le
   seul groupe `z` (pair A) ; A n'est donc joignable qu'en entrant. Doit
@@ -281,6 +287,8 @@ Règles absolues :
   OpenWrt ; sortie définie seulement sur `x86_64-linux`).
 - `cosmo/build.sh` — construire `dhtdns.com` hors Nix.
 - `cosmo/two-nodes.sh` — test de bout en bout à deux nœuds.
+- `cosmo/two-nodes-ipv4.sh <binaire>` — même test en purement IPv4
+  (`address_family = "inet"`, pairs en quad pointé, résolution d'un `A`).
 - `cosmo/toml-test.sh` — conformité TOML 1.1 (toml-test 2.2.0).
 - `cosmo/toml-test-eof.sh` — conformité TOML après retrait des sauts de
   ligne finaux.
