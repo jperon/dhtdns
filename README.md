@@ -447,6 +447,7 @@ Le démon :
 | --- | --- |
 | `.#static` | Binaire statique `x86_64-linux` : Lua 5.5 + dhtmod embarqués. |
 | `.#static-aarch64` | Binaire statique musl aarch64, croisé depuis `x86_64-linux` (sortie définie seulement sur ce système). |
+| `.#static-armv7-kobo` | Binaire statique musl ARMv7 hard-float `-mcpu=cortex_a8` (VFPv3, pas de `SDIV`/`UDIV`) pour la Kobo Mini (Freescale i.MX50x, Cortex-A8), croisé depuis `x86_64-linux. Le flavor `.#static-armv7` (`cortex_a15`, OpenWrt ipq806x) est en `SIGILL` sur cette machine. |
 | `.#cosmo` | APE x86-64 : un seul fichier exécutable sur Linux, macOS et Windows, Lua 5.5 et crypto embarquées. |
 | `.#cosmo-aarch64` | APE mono-architecture pour ARM64 (Apple Silicon, ARM64 Linux). |
 | `.#cosmo-fat` | APE « fat » : un unique fichier exécutable à la fois sur x86-64 et aarch64. |

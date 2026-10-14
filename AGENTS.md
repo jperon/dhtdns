@@ -87,8 +87,11 @@ Règles absolues :
   ajoutent aux 17 historiques.
 - Couche statique Lua 5.5/dhtmod : `nix build .#static` puis `--selftest`
   (**20/20**), puis `cosmo/two-nodes.sh <out>/bin/dhtdns` (**PASS**).
-  `.#static-aarch64` et `.#static-armv7` passent le même `--selftest` via
-  `qemu-aarch64` et `qemu-arm` (`nix-shell -p qemu`).
+  `.#static-aarch64`, `.#static-armv7` et `.#static-armv7-kobo` passent le même
+  `--selftest` via `qemu-aarch64` et `qemu-arm` (`nix-shell -p qemu`) ; pour
+  kobo, épingler le CPU (`qemu-arm -cpu cortex-a8`), sinon la preuve ne vaut
+  rien : le CPU par défaut de qemu accepte les instructions du cortex_a15 que
+  le Cortex-A8 de la Kobo n'a pas.
 - `cosmo/two-nodes-ipv4.sh <binaire>` — bout en bout **purement IPv4** : deux
   démons `address_family = "inet"` sur `127.0.0.1`, publication et résolution
   d'un `A` au travers de la DHT, aucun socket IPv6 ouvert. Doit afficher
@@ -166,8 +169,21 @@ Règles absolues :
   construire.
 - Triplets : `x86_64-linux-musl` (`.#static`), `aarch64-linux-musl`
   (`.#static-aarch64`), `arm-linux-musleabihf` avec `-mcpu=cortex_a15`
-  (`.#static-armv7`, réglage OpenWrt ipq806x). `zigTarget`/`zigCpu` sont les
+  (`.#static-armv7`, réglage OpenWrt ipq806x) et `-mcpu=cortex_a8`
+  (`.#static-armv7-kobo`, Kobo Mini). `zigTarget`/`zigCpu` sont les
   paramètres de `static.nix`.
+- Kobo Mini (Freescale i.MX50x, Cortex-A8) : son `/proc/cpuinfo` annonce
+  `vfpv3` et **pas** `vfpv4`, et son noyau 2.6.35.3 n'a pas les instructions
+  de division entière matérielle `SDIV`/`UDIV` du ARMv7VE. Le flavor
+  `.#static-armv7` (`cortex_a15`) est donc un `SIGILL` sur cette machine
+  (mesuré : `qemu-arm -cpu cortex-a8 result-a15/bin/dhtdns --selftest` sort
+  en 132, `uncaught target signal 4 (Illegal instruction)`), alors que
+  `.#static-armv7-kobo` y rend 20/20. Le `readelf -A` des deux le confirme :
+  cortex_a15 donne `Tag_FP_arch: VFPv4` + `Tag_Advanced_SIMD_arch: NEONv1
+  with Fused-MAC` + `Tag_DIV_use: Allowed in v7-A with integer division
+  extension`, cortex_a8 donne `VFPv3` + `NEONv1` et **aucun** `Tag_DIV_use`.
+  Ne jamais « simplifier » les deux flavors en un seul triplet : OpenWrt
+  ipq806x a besoin de cortex_a15, la Kobo ne le supporte pas.
 - `lua.a` est assemblé depuis `cosmo/third_party/lua` (mêmes fichiers que
   `cosmo/build-lua.sh`) par `zig ar`. Les outils hôte (interpréteur
   `pkgs.lua5_5` et `moonc` de `pkgs.lua5_5.pkgs.moonscript`, aussi bien pour
@@ -179,9 +195,10 @@ Règles absolues :
   `dontStrip` reste actif car le strip de stdenv ne connaît pas les cibles
   croisées. UPX (`upx --best --lzma`) n'est appliqué qu'à `.#static-armv7-upx` (flash
   du routeur OpenWrt), **jamais** à `static-aarch64` (Android) ni aux
-  flavors serveurs.
+  flavors serveurs, ni à `static-armv7-kobo` (Kobo).
 - Mesuré (builds de cette étape, strippés) : x86_64 517 224 o, aarch64 520 992 o,
-  armv7 503 004 o, armv7+UPX 170 300 o, chacun `--selftest` 20/20.
+  armv7 (cortex_a15) 515 020 o, armv7+UPX 170 300 o, armv7 kobo (cortex_a8)
+  513 884 o, chacun `--selftest` 20/20.
 
 ## APE et systemd
 
@@ -285,6 +302,12 @@ Règles absolues :
   5.5 + dhtmod) via `zig cc` (sortie définie seulement sur `x86_64-linux`).
 - `nix build .#static-armv7-upx` — même binaire compressé UPX (routeur
   OpenWrt ; sortie définie seulement sur `x86_64-linux`).
+- `nix build .#static-armv7-kobo` — binaire statique musl ARMv7 hard-float
+  `-mcpu=cortex_a8` pour la Kobo Mini (sortie définie seulement sur
+  `x86_64-linux`). Vérifier avec
+  `qemu-arm -cpu cortex-a8 <out>/bin/dhtdns --selftest` (20/20) : sans
+  `-cpu cortex-a8`, qemu accepte les instructions VFPv4/`SDIV` que la Kobo
+  n'a pas, et le test ne prouve rien.
 - `cosmo/build.sh` — construire `dhtdns.com` hors Nix.
 - `cosmo/two-nodes.sh` — test de bout en bout à deux nœuds.
 - `cosmo/two-nodes-ipv4.sh <binaire>` — même test en purement IPv4
