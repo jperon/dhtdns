@@ -1,12 +1,22 @@
 toml = require "lib.toml"
 crypto = require "lib.crypto"
 fs = require "lib.fs"
+transport = require "lib.transport"
 
+-- Un endpoint est "[<ipv6>]:<port>" (crochets réservés à l'IPv6) ou
+-- "<ipv4>:<port>" (quad pointé, sans crochets).
 valid_peer = (peer) ->
-  return string.match(tostring(peer or ""), "^%[[^%]]+]:%d+$") ~= nil
+  text = tostring(peer or "")
+  return true if text\match "^%[[^%]]+]:%d+$"
+  ip = text\match "^(%d+%.%d+%.%d+%.%d+):%d+$"
+  return false unless ip
+  valid_ipv4(ip)
+
+valid_family = (family) ->
+  family == "inet6" or family == "inet"
 
 defaults = ->
-  node = { name: nil, state_dir: "/var/lib/dhtdns", id_file: "/var/lib/dhtdns/node.id", if_name: "tun0", listen: "::", port: 5354 }
+  node = { name: nil, state_dir: "/var/lib/dhtdns", id_file: "/var/lib/dhtdns/node.id", if_name: "tun0", listen: "::", port: 5354, address_family: "inet6" }
   dns = { listen: "127.0.0.1", port: 8053, zone: "y", ttl: 300 }
   { node: node, group: { peers: {} }, dns: dns }
 
@@ -102,6 +112,15 @@ load = (path) ->
   dns = base.dns
   for k, v in pairs parsed.dns or {}
     dns[k] = v
+  -- Famille du service DNS : explicite, sinon héritée de [node] quand elle est
+  -- elle-même explicite, sinon déduite de `dns.listen` (« 127.0.0.1 » -> inet).
+  node_family_explicit = parsed.node ~= nil and parsed.node.address_family ~= nil
+  if dns.address_family == nil
+    if node_family_explicit
+      dns.address_family = node.address_family
+    else
+      dns.address_family = transport.family_of(dns.listen)
+  assert valid_family(dns.address_family), "config: dns.address_family doit valoir \"inet6\" ou \"inet\", reçu \"" .. tostring(dns.address_family) .. "\""
   raw_groups = parsed.groups
   if raw_groups
     assert not (group.psk or group.psk_file or group.peers), "config: [group] et [[groups]] sont exclusifs"
@@ -128,6 +147,9 @@ load = (path) ->
   assert type(name) == "string" and not string.match(name, "[%.]"), "config: host.name doit être un label simple sans point, obtenu \"" .. tostring(name) .. "\""
   assert type(name) == "string" and name ~= "", "config: host.name est requis"
   assert type(node.port) == "number" and node.port == math.floor(node.port) and node.port > 0 and node.port < 65536, "config: node.port invalide"
+  assert valid_family(node.address_family), "config: node.address_family doit valoir \"inet6\" ou \"inet\", reçu \"" .. tostring(node.address_family) .. "\""
+  if node.address4 ~= nil and node.address4 ~= ""
+    assert valid_ipv4(node.address4), "config: node.address4 IPv4 invalide: " .. tostring(node.address4)
   if node.socks5_udp ~= nil and node.socks5_udp ~= ""
     assert valid_peer(node.socks5_udp), "config: socks5_udp invalide: " .. tostring(node.socks5_udp)
   assert type(dns.port) == "number" and dns.port == math.floor(dns.port) and dns.port > 0 and dns.port < 65536, "config: dns.port invalide"
@@ -154,19 +176,43 @@ load = (path) ->
   -- `group`/`dns.zone`/`psk_bin`/`host_fqdn` décrivent toujours `groups[1]`,
   -- donc le démon continue de fonctionner tel quel.
   groups = {}
+  -- Famille de chaque groupe : explicite, sinon héritée de [node] (défaut
+  -- "inet6"). Un endpoint a une famille : un groupe « inet » ne peut pas
+  -- avoir de pairs IPv6 ni de passerelle SOCKS5 IPv6.
+  group_family = (entry) ->
+    family = (entry or {}).address_family or node.address_family
+    assert valid_family(family), "config: address_family doit valoir \"inet6\" ou \"inet\", reçu \"" .. tostring(family) .. "\""
+    family
+  socks5_family = (value, family, label) ->
+    ip = tostring(value or "")\match "^(%d+%.%d+%.%d+%.%d+):%d+$"
+    value_family = if ip then "inet" else "inet6"
+    assert value_family == family, "config: " .. label .. " : endpoint " .. tostring(value) .. " de famille " .. value_family .. " pour un groupe " .. family
+    value_family
   if raw_groups
     for i, entry in ipairs raw_groups
       gzone = entry.zone
       assert valid_zone(gzone), "config: groups[" .. i .. "].zone invalide: " .. tostring(gzone)
+      gfamily = group_family entry
       gpeers = entry.peers or {}
       for gpeer in *gpeers
         assert valid_peer(gpeer), "config: adresse peer invalide: " .. tostring(gpeer)
+        gip = tostring(gpeer)\match "^%[([^%]]+)%]:%d+$" or tostring(gpeer)\match "^(%d+%.%d+%.%d+%.%d+):%d+$"
+        gpeer_family = if gip and not gip\find(":", 1) then "inet" else "inet6"
+        assert gpeer_family == gfamily, "config: groups[" .. i .. "] : peer " .. tostring(gpeer) .. " de famille " .. gpeer_family .. " pour un groupe " .. gfamily
+      gsocks = entry.socks5_udp or node.socks5_udp
+      if gsocks ~= nil and gsocks ~= ""
+        assert valid_peer(gsocks), "config: socks5_udp invalide: " .. tostring(gsocks)
+        socks5_family gsocks, gfamily, "groups[" .. i .. "].socks5_udp"
       gbin = read_psk entry, "groups[" .. i .. "]"
-      groups[#groups + 1] = { zone: gzone, psk: entry.psk, psk_file: entry.psk_file, peers: gpeers, psk_bin: gbin }
+      groups[#groups + 1] = { zone: gzone, psk: entry.psk, psk_file: entry.psk_file, peers: gpeers, psk_bin: gbin, address_family: gfamily, socks5_udp: gsocks }
   else
     for peer in *peers
       assert valid_peer(peer), "config: adresse peer invalide: " .. tostring(peer)
-    groups[1] = { zone: dns.zone, psk: group.psk, psk_file: group.psk_file, peers: peers, psk_bin: read_psk group }
+      peer_family = if tostring(peer)\match "^%d+%.%d+%.%d+%.%d+:%d+$" then "inet" else "inet6"
+      assert peer_family == node.address_family, "config: peer " .. tostring(peer) .. " de famille " .. peer_family .. " pour un groupe " .. node.address_family
+    if node.socks5_udp ~= nil and node.socks5_udp ~= ""
+      socks5_family node.socks5_udp, node.address_family, "socks5_udp"
+    groups[1] = { zone: dns.zone, psk: group.psk, psk_file: group.psk_file, peers: peers, psk_bin: (read_psk group), address_family: node.address_family, socks5_udp: node.socks5_udp }
   assert #groups > 0, "config: [[groups]] est vide"
   -- Une zone identique, ou dont l'une est un suffixe de label de l'autre
   -- (`a.y` et `y`), rendrait l'aiguillage ambigu ; deux groupes partageant la
