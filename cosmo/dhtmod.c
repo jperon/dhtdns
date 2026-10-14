@@ -595,8 +595,25 @@ static int l_hex_decode(lua_State *L) {
 
 /* ---- sockets ---- */
 
+/* Famille depuis le nom Lua : "inet" -> AF_INET, tout le reste (dont "inet6"
+ * et l'absence d'argument) -> AF_INET6. La valeur par défaut est strictement
+ * l'ancien comportement : un socket AF_INET6, sans option à poser. */
+static int family_from_name(const char *name) {
+  if (name && strcmp(name, "inet") == 0) return AF_INET;
+  return AF_INET6;
+}
+
+/* Famille réelle d'un socket : seule source fiable, valide même avant bind. */
+static int socket_family(int fd) {
+  struct sockaddr_storage ss;
+  socklen_t sl = sizeof(ss);
+  if (getsockname(fd, (struct sockaddr *)&ss, &sl) != 0) return -1;
+  return ss.ss_family;
+}
+
 static int l_socket_udp(lua_State *L) {
-  int fd = socket(AF_INET6, SOCK_DGRAM, 0);
+  const char *fam = luaL_optstring(L, 1, "inet6");
+  int fd = socket(family_from_name(fam), SOCK_DGRAM, 0);
   if (fd < 0) {
     lua_pushnil(L);
     lua_pushstring(L, strerror(errno));
@@ -691,6 +708,42 @@ static int l_bind(lua_State *L) {
   int fd = (int)luaL_checkinteger(L, 1);
   const char *ip = luaL_checkstring(L, 2);
   int port = (int)luaL_checkinteger(L, 3);
+  /* opts.v6only (optionnel) : à 1, le socket AF_INET6 reste strictement
+     IPv6. Indispensable quand deux sockets partagent le même port, une par
+     famille : sans lui, le socket IPv6 double pile capterait le trafic IPv4
+     et le bind AF_INET échouerait en EADDRINUSE. */
+  int v6only = 0;
+  if (lua_gettop(L) >= 4) {
+    luaL_checktype(L, 4, LUA_TTABLE);
+    lua_getfield(L, 4, "v6only");
+    v6only = lua_toboolean(L, -1);
+    lua_pop(L, 1);
+  }
+  int af = socket_family(fd);
+  if (af == AF_INET) {
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons((uint16_t)port);
+    /* Sur un socket AF_INET, « :: » n'est pas bindable : l'adresse non
+       spécifiée de la famille est 0.0.0.0. */
+    const char *target = ip;
+    char unspecified[INET_ADDRSTRLEN];
+    if (strcmp(ip, "::") == 0) {
+      strcpy(unspecified, "0.0.0.0");
+      target = unspecified;
+    }
+    if (inet_pton(AF_INET, target, &addr.sin_addr) != 1)
+      return luaL_error(L, "bind: invalid address");
+    if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+      lua_pushnil(L);
+      lua_pushstring(L, strerror(errno));
+      return 2;
+    }
+    lua_pushboolean(L, 1);
+    return 1;
+  }
+  if (af != AF_INET6) return luaL_error(L, "bind: famille de socket inconnue");
   struct sockaddr_in6 addr;
   memset(&addr, 0, sizeof(addr));
   addr.sin6_family = AF_INET6;
@@ -699,9 +752,15 @@ static int l_bind(lua_State *L) {
     if (!parse_ipv4(ip, &addr.sin6_addr))
       return luaL_error(L, "bind: invalid address");
     /* Windows crée les sockets IPv6 en V6ONLY par défaut, ce qui interdit le
-       bind d'une adresse IPv4-mapped ; on repasse en double pile. */
+       bind d'une adresse IPv4-mapped ; on repasse en double pile. Un bind
+       mapped sous V6ONLY=1 est impossible, d'où le refus explicite. */
+    if (v6only)
+      return luaL_error(L, "bind: adresse IPv4 avec v6only");
     int off = 0;
     setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &off, sizeof(off));
+  } else if (v6only) {
+    int on = 1;
+    setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &on, sizeof(on));
   }
   if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
     lua_pushnil(L);
@@ -712,18 +771,31 @@ static int l_bind(lua_State *L) {
   return 1;
 }
 
-static int format_sockaddr(const struct sockaddr_in6 *a, char *out,
-                           size_t outlen) {
+/* Forme texte d'une adresse de socket, selon sa famille : "[ipv6]:port" pour
+ * AF_INET6 (les DHT comparent les adresses en texte), "ipv4:port" sans
+ * crochets pour AF_INET. */
+static int format_sockaddr(const struct sockaddr *sa, char *out,
+                            size_t outlen) {
   char host[INET6_ADDRSTRLEN];
+  unsigned port;
+  if (sa->sa_family == AF_INET) {
+    const struct sockaddr_in *a = (const struct sockaddr_in *)sa;
+    if (!inet_ntop(AF_INET, &a->sin_addr, host, sizeof(host))) return 0;
+    port = (unsigned)ntohs(a->sin_port);
+    snprintf(out, outlen, "%s:%u", host, port);
+    return 1;
+  }
+  const struct sockaddr_in6 *a = (const struct sockaddr_in6 *)sa;
   if (!inet_ntop(AF_INET6, &a->sin6_addr, host, sizeof(host))) return 0;
-  snprintf(out, outlen, "[%s]:%u", host, (unsigned)ntohs(a->sin6_port));
+  port = (unsigned)ntohs(a->sin6_port);
+  snprintf(out, outlen, "[%s]:%u", host, port);
   return 1;
 }
 
 static int l_recvfrom(lua_State *L) {
   int fd = (int)luaL_checkinteger(L, 1);
   uint8_t buf[65536];
-  struct sockaddr_in6 src;
+  struct sockaddr_storage src;
   socklen_t slen = sizeof(src);
   ssize_t n = recvfrom(fd, buf, sizeof(buf), 0, (struct sockaddr *)&src, &slen);
   if (n < 0) {
@@ -731,7 +803,8 @@ static int l_recvfrom(lua_State *L) {
     return 1;
   }
   char endpoint[INET6_ADDRSTRLEN + 16];
-  if (!format_sockaddr(&src, endpoint, sizeof(endpoint))) {
+  if (!format_sockaddr((struct sockaddr *)&src, endpoint,
+                       sizeof(endpoint))) {
     lua_pushnil(L);
     return 1;
   }
@@ -746,6 +819,25 @@ static int l_sendto(lua_State *L) {
   const char *data = luaL_checklstring(L, 2, &len);
   const char *ip = luaL_checkstring(L, 3);
   int port = (int)luaL_checkinteger(L, 4);
+  int af = socket_family(fd);
+  if (af == AF_INET) {
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons((uint16_t)port);
+    if (inet_pton(AF_INET, ip, &addr.sin_addr) != 1)
+      return luaL_error(L, "sendto: adresse IPv6 sur socket IPv4");
+    ssize_t n =
+        sendto(fd, data, len, 0, (struct sockaddr *)&addr, sizeof(addr));
+    if (n < 0) {
+      lua_pushnil(L);
+      lua_pushstring(L, strerror(errno));
+      return 2;
+    }
+    lua_pushinteger(L, (lua_Integer)n);
+    return 1;
+  }
+  if (af != AF_INET6) return luaL_error(L, "sendto: famille de socket inconnue");
   struct sockaddr_in6 addr;
   memset(&addr, 0, sizeof(addr));
   addr.sin6_family = AF_INET6;
@@ -798,13 +890,75 @@ static int l_poll(lua_State *L) {
 
 static int l_local_addr(lua_State *L) {
   int fd = (int)luaL_checkinteger(L, 1);
-  struct sockaddr_in6 addr;
+  struct sockaddr_storage addr;
   socklen_t len = sizeof(addr);
   char endpoint[INET6_ADDRSTRLEN + 16];
   if (getsockname(fd, (struct sockaddr *)&addr, &len) != 0 ||
-      !format_sockaddr(&addr, endpoint, sizeof(endpoint))) {
+      !format_sockaddr((struct sockaddr *)&addr, endpoint,
+                       sizeof(endpoint))) {
     lua_pushnil(L);
     return 1;
+  }
+  lua_pushstring(L, endpoint);
+  return 1;
+}
+
+/* Adresse source locale vers un pair : ouvre un socket de la famille donnée,
+ * connect() (UDP : aucun octet émis, la route suffit), getsockname, ferme.
+ * Sert à découvrir l'adresse locale d'un groupe « inet » sans lire
+ * /proc, qui n'a pas d'équivalent IPv4 portable. */
+static int l_local_addr_for(lua_State *L) {
+  const char *fam = luaL_checkstring(L, 1);
+  const char *ip = luaL_checkstring(L, 2);
+  int port = (int)luaL_checkinteger(L, 3);
+  int af = family_from_name(fam);
+  int fd = socket(af, SOCK_DGRAM, 0);
+  if (fd < 0) {
+    lua_pushnil(L);
+    lua_pushstring(L, strerror(errno));
+    return 2;
+  }
+  struct sockaddr_storage peer;
+  memset(&peer, 0, sizeof(peer));
+  socklen_t plen;
+  if (af == AF_INET) {
+    struct sockaddr_in *a = (struct sockaddr_in *)&peer;
+    a->sin_family = AF_INET;
+    a->sin_port = htons((uint16_t)port);
+    if (inet_pton(AF_INET, ip, &a->sin_addr) != 1) {
+      close(fd);
+      return luaL_error(L, "local_addr_for: adresse IPv4 invalide");
+    }
+    plen = sizeof(*a);
+  } else {
+    struct sockaddr_in6 *a = (struct sockaddr_in6 *)&peer;
+    a->sin6_family = AF_INET6;
+    a->sin6_port = htons((uint16_t)port);
+    if (!parse_ipv6(ip, &a->sin6_addr) &&
+        !parse_ipv4(ip, &a->sin6_addr)) {
+      close(fd);
+      return luaL_error(L, "local_addr_for: adresse invalide");
+    }
+    plen = sizeof(*a);
+  }
+  if (connect(fd, (struct sockaddr *)&peer, plen) != 0) {
+    int err = errno;
+    close(fd);
+    lua_pushnil(L);
+    lua_pushstring(L, strerror(err));
+    return 2;
+  }
+  struct sockaddr_storage local;
+  socklen_t llen = sizeof(local);
+  char endpoint[INET6_ADDRSTRLEN + 16];
+  int ok = getsockname(fd, (struct sockaddr *)&local, &llen) == 0 &&
+           format_sockaddr((struct sockaddr *)&local, endpoint,
+                           sizeof(endpoint));
+  close(fd);
+  if (!ok) {
+    lua_pushnil(L);
+    lua_pushstring(L, "local_addr_for: getsockname a échoué");
+    return 2;
   }
   lua_pushstring(L, endpoint);
   return 1;
@@ -967,6 +1121,7 @@ static const luaL_Reg dhtmod_funcs[] = {
     {"sendto", l_sendto},
     {"poll", l_poll},
     {"local_addr", l_local_addr},
+    {"local_addr_for", l_local_addr_for},
     {"now", l_now},
     {"close", l_close},
     {"inet_pton", l_inet_pton},
