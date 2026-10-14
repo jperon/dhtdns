@@ -543,13 +543,23 @@ static int l_random_bytes(lua_State *L) {
   size_t filled = 0;
   while (filled < (size_t)n) {
     ssize_t r = getrandom(buf + filled, (size_t)n - filled, 0);
-    if (r < 0) {
-      free(buf);
-      lua_pushnil(L);
-      lua_pushstring(L, "getrandom failed");
-      return 2;
+    if (r > 0) {
+      filled += (size_t)r;
+      continue;
     }
-    filled += (size_t)r;
+    if (r < 0 && errno == EINTR) continue;
+    /* getrandom n'existe pas avant Linux 3.17 (ENOSYS) : la Kobo Mini
+     * tourne en 2.6.35. /dev/urandom est alors la seule source disponible. */
+    FILE *f = fopen("/dev/urandom", "rb");
+    if (!f) break;
+    size_t got = fread(buf + filled, 1, (size_t)n - filled, f);
+    fclose(f);
+    if (got == 0) break;
+    filled += got;
+  }
+  if (filled < (size_t)n) {
+    free(buf);
+    return luaL_error(L, "random_bytes: aucune source d'aleas disponible");
   }
   lua_pushlstring(L, (const char *)buf, (size_t)n);
   free(buf);

@@ -105,3 +105,28 @@ describe("CLI dhtdns : publication de l'adresse locale du groupe", function()
     assert.are.equal(rrset, put[records.key "peron"])
   end)
 end)
+
+describe("CLI dhtdns : selftest sur un noyau sans IPv6", function()
+  it("ne plante pas quand socket_udp() échoue (régression Kobo Mini)", function()
+    -- La Kobo Mini a `# CONFIG_IPV6 is not set` : `socket(AF_INET6)` rend
+    -- EAFNOSUPPORT, donc `socket_udp()` rend nil. Le selftest doit alors
+    -- ouvrir un vrai socket AF_INET. Le code compilait
+    -- `dhtmod.socket_udp()("inet")` (piège MoonScript : `f! "inet"` appelle
+    -- le résultat de `f()`), et plantait sur nil — mesuré sur la machine :
+    -- « dhtdns: [string "dhtdns"]:379: attempt to call a nil value ».
+    local dhtmod = require "dhtmod"
+    local cli = require "dhtdns"
+    local saved_socket_udp = dhtmod.socket_udp
+    local saved_write = io.write
+    local ran, result
+    dhtmod.socket_udp = function()
+      return nil, "Address family not supported by protocol"
+    end
+    io.write = function() end
+    ran, result = pcall(cli.selftest)
+    io.write = saved_write
+    dhtmod.socket_udp = saved_socket_udp
+    assert.is_true(ran, "selftest a levé : " .. tostring(result))
+    assert.is_true(result)
+  end)
+end)

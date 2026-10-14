@@ -218,7 +218,7 @@ resolve = ->
 -- Vérifie les primitives critiques (crypto, aléa, socket) sans configuration.
 -- Utilisé pour valider un binaire APE : `dhtdns --selftest`.
 selftest = ->
-  passed, failed = 0, 0
+  passed, failed, skipped = 0, 0, 0
   check = (label, condition, detail) ->
     if condition
       passed += 1
@@ -228,6 +228,9 @@ selftest = ->
       io.write "  [FAIL] " .. label
     io.write " — " .. detail if detail
     io.write "\n"
+  skip = (label, reason) ->
+    skipped += 1
+    io.write "  [SKIP] " .. label .. " — " .. tostring(reason) .. "\n"
   io.write "dhtdns --selftest\n"
 
   expected = "bddd813c634239723171ef3fee98579b94964e3bb1cb3e427262c8c068d52319"
@@ -269,45 +272,71 @@ selftest = ->
   poly_tag = dhtmod.poly1305 poly_key, "Cryptographic Forum Research Group"
   check "Poly1305 RFC 8439 §2.6.2", crypto.hex_encode(poly_tag) == "a8061dc1305136c6c22b8baf0c0127a9"
 
-  fd = dhtmod.socket_udp!
-  ok, bind_err = dhtmod.bind fd, "::1", 0
-  check "socket UDP + bind ::1", ok == true, bind_err and tostring(bind_err)
-  if ok
-    address = dhtmod.local_addr fd
-    check "adresse locale ::1", type(address) == "string" and address\match("^%[::1%]:%d+$") != nil, tostring address
-    port = address and tonumber address\match ":(%d+)$"
-    if port
-      dhtmod.sendto fd, "selftest-udp", "::1", port
-      ready = dhtmod.poll { fd }, 200
-      received = nil
-      if ready and #ready > 0
-        received = dhtmod.recvfrom fd
-      check "UDP sendto/recvfrom ::1", received == "selftest-udp", tostring received
-    dhtmod.close fd
+  -- AF_INET6 peut manquer du noyau (Kobo Mini 2.6.35, CONFIG_IPV6 non
+  -- défini) : sans socket, les contrôles ::1 et :: sont sautés, pas plantés.
+  fd, sock_err = dhtmod.socket_udp!
+  if not fd
+    skip "socket UDP + bind ::1", sock_err
+    skip "adresse locale ::1", sock_err
+    skip "UDP sendto/recvfrom ::1", sock_err
+    skip "socket UDP + bind :: (adresse non spécifiée)", sock_err
+    skip "adresse locale ::", sock_err
+  else
+    ok, bind_err = dhtmod.bind fd, "::1", 0
+    check "socket UDP + bind ::1", ok == true, bind_err and tostring(bind_err)
+    if ok
+      address = dhtmod.local_addr fd
+      check "adresse locale ::1", type(address) == "string" and address\match("^%[::1%]:%d+$") != nil, tostring address
+      port = address and tonumber address\match ":(%d+)$"
+      if port
+        dhtmod.sendto fd, "selftest-udp", "::1", port
+        ready = dhtmod.poll { fd }, 200
+        received = nil
+        if ready and #ready > 0
+          received = dhtmod.recvfrom fd
+        check "UDP sendto/recvfrom ::1", received == "selftest-udp", tostring received
+      dhtmod.close fd
 
-  fd6 = dhtmod.socket_udp!
-  ok6, bind_err6 = dhtmod.bind fd6, "::", 0
-  check "socket UDP + bind :: (adresse non spécifiée)", ok6 == true, bind_err6 and tostring(bind_err6)
-  if ok6
-    address6 = dhtmod.local_addr fd6
-    check "adresse locale ::", type(address6) == "string" and address6\match("^%[::%]:%d+$") != nil, tostring address6
-    dhtmod.close fd6
+    fd6, sock6_err = dhtmod.socket_udp!
+    if not fd6
+      skip "socket UDP + bind :: (adresse non spécifiée)", sock6_err
+      skip "adresse locale ::", sock6_err
+    else
+      ok6, bind_err6 = dhtmod.bind fd6, "::", 0
+      check "socket UDP + bind :: (adresse non spécifiée)", ok6 == true, bind_err6 and tostring(bind_err6)
+      if ok6
+        address6 = dhtmod.local_addr fd6
+        check "adresse locale ::", type(address6) == "string" and address6\match("^%[::%]:%d+$") != nil, tostring address6
+        dhtmod.close fd6
 
-  fd4 = dhtmod.socket_udp!
-  ok4, bind_err4 = dhtmod.bind fd4, "127.0.0.1", 0
-  check "socket UDP + bind 127.0.0.1", ok4 == true, bind_err4 and tostring(bind_err4)
-  if ok4
-    address4 = dhtmod.local_addr fd4
-    check "adresse locale 127.0.0.1", type(address4) == "string" and address4\match("^%[.+%]:%d+$") != nil, tostring address4
-    port4 = address4 and tonumber address4\match ":(%d+)$"
-    if port4
-      dhtmod.sendto fd4, "selftest-udp4", "127.0.0.1", port4
-      ready4 = dhtmod.poll { fd4 }, 200
-      received4 = nil
-      if ready4 and #ready4 > 0
-        received4 = dhtmod.recvfrom fd4
-      check "UDP sendto/recvfrom 127.0.0.1", received4 == "selftest-udp4", tostring received4
-    dhtmod.close fd4
+  -- Le contrôle 127.0.0.1 doit prouver le chemin IPv4 : sans AF_INET6,
+  -- ouvrir un vrai socket AF_INET (sinon « [::ffff:127.0.0.1]:port »).
+  -- Piège MoonScript : `f! "inet"` compile en `f()("inet")`, pas `f("inet")`.
+  -- Ici `socket_udp()` rendant nil sans IPv6, l'appel plantait sur la Kobo
+  -- (« attempt to call a nil value ») ; `f "inet"` passe bien l'argument.
+  fd4, err4 = if fd
+    dhtmod.socket_udp!
+  else
+    dhtmod.socket_udp "inet"
+  if not fd4
+    skip "socket UDP + bind 127.0.0.1", err4
+    skip "adresse locale 127.0.0.1", err4
+    skip "UDP sendto/recvfrom 127.0.0.1", err4
+  else
+    ok4, bind_err4 = dhtmod.bind fd4, "127.0.0.1", 0
+    check "socket UDP + bind 127.0.0.1", ok4 == true, bind_err4 and tostring(bind_err4)
+    if ok4
+      address4 = dhtmod.local_addr fd4
+      check "adresse locale 127.0.0.1", type(address4) == "string" and (address4\match("^%[.+%]:%d+$") ~= nil or address4\match("^127%.0%.0%.1:%d+$") ~= nil), tostring address4
+      port4 = address4 and tonumber address4\match ":(%d+)$"
+      if port4
+        dhtmod.sendto fd4, "selftest-udp4", "127.0.0.1", port4
+        ready4 = dhtmod.poll { fd4 }, 200
+        received4 = nil
+        if ready4 and #ready4 > 0
+          received4 = dhtmod.recvfrom fd4
+        check "UDP sendto/recvfrom 127.0.0.1", received4 == "selftest-udp4", tostring received4
+      dhtmod.close fd4
 
   -- Drapeaux de la réponse DNS : bit.bor doit être variadique, sinon le bit RA
   -- (0x0080) et le RCODE (3) sont perdus sous Cosmo (0x8400 au lieu de 0x8483).
@@ -343,7 +372,9 @@ selftest = ->
   unwrapped4, udp_endpoint = socks5udp.unwrap wrapped4
   check "SOCKS5 ATYP=1 : unwrap rend données et endpoint", unwrapped4 == "selftest-socks5-v4" and udp_endpoint == "127.0.0.1:5354", tostring(udp_endpoint)
 
-  io.write "selftest: " .. passed .. " passed, " .. failed .. " failed\n"
+  message = "selftest: " .. passed .. " passed, " .. failed .. " failed"
+  message ..= ", " .. skipped .. " skipped" if skipped > 0
+  io.write message .. "\n"
   failed == 0
 
 main = ->
@@ -501,4 +532,4 @@ main = ->
   loop\run!
 
 main! if is_main
-{ :main, :parse_args, :load_id, :pick_group, :publish }
+{ :main, :parse_args, :load_id, :pick_group, :publish, :selftest }
