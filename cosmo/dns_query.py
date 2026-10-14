@@ -3,7 +3,9 @@
 
 Usage: dns_query.py HOST PORT NAME [TYPE]
 Prints each answer as "type=.. ttl=.. rdata=<hex>" then
-"RESULT PASS" (exit 0) if an AAAA record equal to ::1 is present.
+"RESULT PASS" (exit 0) if an answer of the requested type carries the expected
+rdata: 127.0.0.1 for A (1), ::1 for AAAA (28, historical default).
+HOST is an IPv6 literal (with or without brackets) or an IPv4 literal.
 """
 import socket
 import struct
@@ -44,23 +46,35 @@ def parse(data):
 
 
 def query(host, port, name, qtype, timeout=8):
-    sock = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)
+    if ":" in host:
+        sock = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)
+        target = (host, port, 0, 0)
+    else:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        target = (host, port)
     sock.settimeout(timeout)
-    sock.sendto(build(name, qtype), (host, port, 0, 0))
+    sock.sendto(build(name, qtype), target)
     data, _ = sock.recvfrom(4096)
     return data
+
+
+def expected_rdata(qtype):
+    if qtype == 1:
+        return bytes([127, 0, 0, 1])
+    return bytes(15) + b"\x01"
 
 
 def main():
     host, port, name = sys.argv[1], int(sys.argv[2]), sys.argv[3]
     qtype = int(sys.argv[4]) if len(sys.argv) > 4 else 28
     answers = parse(query(host, port, name, qtype))
-    print("query %s (type %d) @ [%s]:%d -> %d answer(s)" % (name, qtype, host, port, len(answers)))
-    expected = bytes(15) + b"\x01"
+    shown = "[%s]:%d" % (host, port) if ":" in host else "%s:%d" % (host, port)
+    print("query %s (type %d) @ %s -> %d answer(s)" % (name, qtype, shown, len(answers)))
+    expected = expected_rdata(qtype)
     ok = False
     for rtype, ttl, rdata in answers:
         print("  type=%d ttl=%d rdata=%s" % (rtype, ttl, rdata.hex()))
-        if rtype == 28 and rdata == expected:
+        if rtype == qtype and rdata == expected:
             ok = True
     print("RESULT", "PASS" if ok else "FAIL")
     return 0 if ok else 1

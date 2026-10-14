@@ -413,7 +413,15 @@ main = ->
     else
       local_address = cfg.node.address or net.own_ipv6(cfg.node.if_name)
       assert local_address, "dhtdns: adresse locale introuvable sur " .. tostring(cfg.node.if_name)
-    node = mux\add { id: id, session: wire.new_session g.psk_bin, family: family, socks5_udp: g.socks5_udp }
+    -- Table explicite : sans accolades, `family`/`socks5_udp` se rattachent
+    -- à l'appel `wire.new_session` et le nœud retombe sur la famille par
+    -- défaut « inet6 » (piège des tables implicites, AGENTS.md).
+    node = mux\add {
+      id: id
+      session: wire.new_session g.psk_bin
+      family: family
+      socks5_udp: g.socks5_udp
+    }
     -- État de publication : `reached` = nœuds atteints par la dernière
     -- publication. Un pair-contact appris par un `ping` entrant ne prouve pas
     -- que notre dernière publication est partie : on s'en sert pour republicier.
