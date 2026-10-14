@@ -10,6 +10,11 @@ format_ipv6 = (hex32) ->
   return dhtmod.inet_ntop 10, raw if raw
   nil
 
+format_ipv4 = (raw) ->
+  return nil unless type(raw) == "string" and #raw == 4
+  text = dhtmod.inet_ntop 2, raw
+  text
+
 parse_proc_if_inet6 = (content, if_name) ->
   for line in (content or "")\gmatch "[^\n]+"
     fields = {}
@@ -26,8 +31,21 @@ own_ipv6 = (if_name = "tun0") ->
   file\close!
   parse_proc_if_inet6 content, if_name
 
+-- Miroir de `own_ipv6` pour l'IPv4, sans /proc (aucun équivalent portable) :
+-- pour chaque pair configuré (forme `ipv4:port`), un socket `inet` connecté
+-- révèle l'adresse source locale ; le premier connect réussi gagne.
+own_ipv4 = (peers) ->
+  for _, peer in ipairs peers or {}
+    ip, port = tostring(peer or "")\match "^(%d+%.%d+%.%d+%.%d+):(%d+)$"
+    continue unless ip and port
+    addr = dhtmod.local_addr_for "inet", ip, tonumber port
+    return addr if addr
+  nil
+
 return {
   format_ipv6: format_ipv6
+  format_ipv4: format_ipv4
   parse_proc_if_inet6: parse_proc_if_inet6
   own_ipv6: own_ipv6
+  own_ipv4: own_ipv4
 }
