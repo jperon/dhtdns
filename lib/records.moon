@@ -102,7 +102,16 @@ build = (opts) ->
   ttl = opts.ttl or 300
   ts = opts.ts or os.time!
   values = {}
-  values[key(host)] = value_rrset(host, opts.origin, ttl, { rr(28, ttl, crypto.hex_encode encode_aaaa(opts.address)) }, ts)
+  -- SPEC.md §5 : le nom principal porte l'AAAA de `address` (28) et/ou l'A de
+  -- `address4` (1), selon les champs présents. Un groupe « inet » n'a pas
+  -- d'`address` : l'AAAA est alors omis (un AAAA publié sur un réseau IPv4
+  -- serait inutile), et réciproquement.
+  host_records = {}
+  if opts.address and opts.address ~= ""
+    table.insert host_records, rr(28, ttl, crypto.hex_encode encode_aaaa(opts.address))
+  if opts.address4 and opts.address4 ~= ""
+    table.insert host_records, rr(1, ttl, crypto.hex_encode encode_a(opts.address4))
+  values[key(host)] = value_rrset(host, opts.origin, ttl, host_records, ts)
   -- Noms publiés pour des machines SANS dhtdns : mêmes `origin`, `ttl` et
   -- `ts` que le reste, mais une clé par nom (SPEC.md §9).
   for extra in *opts.hosts or {}
