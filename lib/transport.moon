@@ -121,7 +121,8 @@ new_loop = ->
 
   -- Numéro d'une interface réseau (0 si introuvable) : portée (scope_id) des
   -- adresses link-local multicast ff02::, qui ne sont pas routables sans elle.
-  loop.if_index = (name) => dhtmod.if_index name
+  -- Fonction simple (pas de méthode) : appelée `loop.if_index "eth0"`.
+  loop.if_index = (name) -> dhtmod.if_index name
 
   loop.add_timer = (delay, callback) => timers.add delay, callback
   loop.cancel_timer = (id) => timers.cancel id
