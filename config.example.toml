@@ -23,6 +23,11 @@ discovery = true                 # découverte automatique des pairs sur le rés
                                # discovery = false.
 # discovery_interval = 60        # intervalle entre deux envois de découverte
                                # (secondes, défaut 60)
+# discovery_if = "eth0"          # interface du réseau local, DISTINCTE de
+                               # if_name (souvent tun0/Yggdrasil) : la
+                               # découverte ne doit pas sortir sur le réseau
+                               # global. Vide = non renseignée ; un groupe
+                               # inet6 sans interface résolue est désactivé.
 
 [group]
 psk_file = "/var/lib/dhtdns/psk"
