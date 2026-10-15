@@ -784,6 +784,26 @@ Anti-doublon : un LRU de 256 identifiants vus, par instance de découverte,
 évite de retraiter la même annonce ; un `discover_reply` n'est accepté que si
 l'adresse annoncée EST la source de la trame (anti-usurpation).
 
+### Clé du groupe
+
+La clé d'un groupe de découverte locale est une clé de **production**, pas une
+clé de test : elle vit avec les autres dans `/var/lib/dhtdns/`
+(`psk`, `psk-p`, …), propriétaire `root:dhtdns`, mode `0640`. Elle est
+partagée avec les autres membres du groupe et doit donc être fournie par
+l'opérateur — le module ne génère QUE la clé du groupe principal, jamais celle
+d'un groupe supplémentaire, deux nœuds devant tomber d'accord sur la même.
+
+Deux pièges, mesurés :
+
+- **`/tmp` est volatil** : la clé y disparaît au redémarrage, et le groupe
+  local ne se reforme pas. Chemin persistant obligatoire.
+- **les permissions** : le démon tourne en `User = dhtdns`. Une clé en `0600
+  jacques:users` (oubli d'un `keygen > fichier` en session utilisateur) est
+  illisible, et le service boucle sur `config: impossible d'ouvrir psk_file:
+  Permission denied`. `dhtdns-key.service` sécurise désormais chaque
+  `psk_file` déclaré (`chown root:dhtdns`, `chmod 0640`) et signale ceux qui
+  manquent au lieu de les inventer.
+
 ### Choix de la zone
 
 Une zone d'un groupe secondaire (réseau local, famille…) se nomme de

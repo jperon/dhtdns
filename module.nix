@@ -205,6 +205,14 @@ in {
     environment.systemPackages = [ cfg.package ];
     networking.firewall.allowedUDPPorts = lib.mkIf cfg.openFirewall [ cfg.port cfg.dnsPort ];
 
+    # Régime des clés de groupe, identique pour toutes : propriétaire
+    # `root:dhtdns`, mode 0640. Le démon tourne en `dhtdns` (User=), il lui
+    # faut donc lire la clé sans être propriétaire ; un fichier en 0600
+    # `jacques:users` — cas d'une clé laissée dans /tmp pendant un test — est
+    # illisible et fait boucler le service sur « Permission denied ».
+    # Seule la clé du groupe principal est GÉNÉRÉE si absente : celle d'un
+    # groupe supplémentaire est fournie par l'opérateur (elle est partagée
+    # avec les autres membres du groupe), on se contente de la sécuriser.
     systemd.services.dhtdns-key = {
       description = "Generate dhtdns PSK if missing";
       before = [ "dhtdns.service" ];
@@ -219,6 +227,16 @@ in {
             chmod 0640 ${cfg.pskFile}
             chown root:dhtdns ${cfg.pskFile}
           fi
+          ${lib.concatMapStrings (g: ''
+            if [ -e ${g.pskFile} ]; then
+              # Clé fournie par l'opérateur : on la sécurise sans jamais la
+              # régénérer (elle est partagée avec les autres membres).
+              chown root:dhtdns ${g.pskFile}
+              chmod 0640 ${g.pskFile}
+            else
+              echo "dhtdns-key: ${g.pskFile} absent (groupe ${g.zone})" >&2
+            fi
+          '') cfg.extraGroups}
         '';
       };
       path = [ pkgs.coreutils ];
