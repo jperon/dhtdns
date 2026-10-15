@@ -1212,9 +1212,10 @@ static int l_set_multicast_ttl(lua_State *L) {
 /* Numéro d'une interface réseau (0 si introuvable) : portée (scope_id) des
  * adresses link-local multicast ff02::, qui ne sont pas routables sans elle
  * (sendto rend ENOKEY, « Required key not available », sans elle sur Linux).
- * `if_nametoindex` n'existe pas sous Cosmopolitan ; on passe par
- * ioctl(SIOCGIFINDEX), disponible sur les trois familles de builds
- * (musl zig cc, glibc, Cosmo). */
+ * La source privilégiée est le sysfs (`/sys/class/net/<if>/ifindex`) : un
+ * simple fichier, disponible sur tous nos binaires (Linux) y compris l'APE
+ * Cosmo, dont l'ioctl(SIOCGIFINDEX) n'est pas implémenté. `if_nametoindex`
+ * n'existe pas sous Cosmopolitan. Repli : ioctl(SIOCGIFINDEX). */
 static int l_if_index(lua_State *L) {
   char name[IFNAMSIZ];
   const char *requested = luaL_optstring(L, 1, NULL);
@@ -1224,18 +1225,40 @@ static int l_if_index(lua_State *L) {
   }
   strncpy(name, requested, sizeof(name) - 1);
   name[sizeof(name) - 1] = 0;
-  int probe = socket(AF_INET, SOCK_DGRAM, 0);
-  if (probe < 0) {
-    lua_pushnil(L);
-    lua_pushstring(L, strerror(errno));
-    return 2;
+  /* Un nom d'interface ne peut pas contenir de séparateur de chemin : on
+     refuse tout de suite au lieu de lire un autre fichier du sysfs. */
+  if (strchr(name, '/') || strchr(name, '\0') != name + strlen(name)) {
+    lua_pushinteger(L, 0);
+    return 1;
+  }
+  char sysfs_path[128];
+  snprintf(sysfs_path, sizeof(sysfs_path), "/sys/class/net/%s/ifindex", name);
+  int probe = open(sysfs_path, O_RDONLY);
+  if (probe >= 0) {
+    char buf[16];
+    ssize_t n = read(probe, buf, sizeof(buf) - 1);
+    close(probe);
+    if (n > 0) {
+      buf[n] = 0;
+      long value = strtol(buf, NULL, 10);
+      if (value > 0) {
+        lua_pushinteger(L, (lua_Integer)value);
+        return 1;
+      }
+    }
+  }
+  /* Repli ioctl (glibc, musl) */
+  int fd = socket(AF_INET, SOCK_DGRAM, 0);
+  if (fd < 0) {
+    lua_pushinteger(L, 0);
+    return 1;
   }
   struct ifreq ifr;
   memset(&ifr, 0, sizeof(ifr));
   strncpy(ifr.ifr_name, name, IFNAMSIZ - 1);
   int index = 0;
-  if (ioctl(probe, SIOCGIFINDEX, &ifr) == 0) index = (int)ifr.ifr_ifindex;
-  close(probe);
+  if (ioctl(fd, SIOCGIFINDEX, &ifr) == 0) index = (int)ifr.ifr_ifindex;
+  close(fd);
   lua_pushinteger(L, (lua_Integer)index);
   return 1;
 }
