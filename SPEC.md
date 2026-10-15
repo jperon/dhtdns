@@ -784,6 +784,14 @@ Anti-doublon : un LRU de 256 identifiants vus, par instance de découverte,
 évite de retraiter la même annonce ; un `discover_reply` n'est accepté que si
 l'adresse annoncée EST la source de la trame (anti-usurpation).
 
+### Choix de la zone
+
+Une zone d'un groupe secondaire (réseau local, famille…) se nomme de
+préférence par **une lettre**, comme `y` : un label court, non réservé, sans
+rapport avec un TLD standard. `local` est à ÉVITER : c'est le domaine
+spécial de mDNS/Bonjour (RFC 6762), donc un nom de conflit certain avec la
+résolution locale du système, et une confusion garantie pour l'utilisateur.
+
 ### Paramètres
 
 ```toml
