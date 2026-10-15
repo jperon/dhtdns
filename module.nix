@@ -58,6 +58,10 @@ let
     }
     // groupAttrs;
   configFile = (pkgs.formats.toml { }).generate "dhtdns-config.toml" configAttrs;
+  # Fichiers de PSK à rendre visibles au service malgré PrivateTmp :
+  # un groupe local dont la clé est dans /tmp/psk_local doit pouvoir
+  # être lu, alors que PrivateTmp donne au service son propre /tmp.
+  pskPaths = [ cfg.pskFile ] ++ map (g: g.pskFile) cfg.extraGroups;
 in {
   options.services.dhtdns = {
     enable = lib.mkEnableOption "dhtdns";
@@ -246,6 +250,7 @@ in {
         ProtectSystem = "strict";
         ProtectHome = true;
         PrivateTmp = true;
+        BindPaths = pskPaths;
       };
     };
 
