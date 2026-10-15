@@ -18,7 +18,7 @@ valid_family = (family) ->
   family == "inet6" or family == "inet"
 
 defaults = ->
-  node = { name: nil, state_dir: "/var/lib/dhtdns", id_file: "/var/lib/dhtdns/node.id", if_name: "tun0", listen: "::", port: 5354, address_family: "inet6" }
+  node = { name: nil, state_dir: "/var/lib/dhtdns", id_file: "/var/lib/dhtdns/node.id", if_name: "tun0", listen: "::", port: 5354, address_family: "inet6", discovery: true, discovery_interval: 60 }
   dns = { listen: "127.0.0.1", port: 8053, zone: "y", ttl: 300 }
   { node: node, group: { peers: {} }, dns: dns }
 

@@ -86,12 +86,42 @@ new_loop = ->
     handle.local_addr = -> dhtmod.local_addr fd
     handle
 
-  loop.sendto = (handle, data, address) =>
+  loop.sendto = (handle, data, address, scope_id) =>
     target = parse_addr address
     error "adresse invalide" unless target
-    result, err = dhtmod.sendto handle.fd, data, target.ip, target.port
+    result, err = dhtmod.sendto handle.fd, data, target.ip, target.port, scope_id
     assert result, err
     result
+
+  -- SO_BROADCAST : autorise l'envoi vers 255.255.255.255 (IPv4).
+  loop.enable_broadcast = (handle) =>
+    ok, err = dhtmod.set_broadcast handle.fd
+    assert ok, err
+
+  -- IP_ADD_MEMBERSHIP (IPv4) : joint un groupe multicast sur l'interface
+  -- donnée (if_index, 0 = défaut).
+  loop.join_multicast4 = (handle, group, if_index) =>
+    ok, err = dhtmod.join_multicast4 handle.fd, group, if_index or 0
+    assert ok, err
+
+  -- IPV6_JOIN_GROUP (IPv6) : joint un groupe multicast link-local.
+  loop.join_multicast6 = (handle, group, if_index) =>
+    ok, err = dhtmod.join_multicast6 handle.fd, group, if_index or 0
+    assert ok, err
+
+  -- TTL/hops = 1 : le multicast reste sur le lien local, jamais routé.
+  loop.set_multicast_ttl = (handle, ttl) =>
+    ok, err = dhtmod.set_multicast_ttl handle.fd, ttl
+    assert ok, err
+
+  -- IP_MULTICAST_IF / IPV6_MULTICAST_IF : force l'interface d'émission.
+  loop.set_multicast_if = (handle, if_index) =>
+    ok, err = dhtmod.set_multicast_if handle.fd, if_index
+    assert ok, err
+
+  -- Numéro d'une interface réseau (0 si introuvable) : portée (scope_id) des
+  -- adresses link-local multicast ff02::, qui ne sont pas routables sans elle.
+  loop.if_index = (name) => dhtmod.if_index name
 
   loop.add_timer = (delay, callback) => timers.add delay, callback
   loop.cancel_timer = (id) => timers.cancel id

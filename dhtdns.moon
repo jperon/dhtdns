@@ -469,6 +469,35 @@ main = ->
       family: family
       socks5_udp: g.socks5_udp
     }
+    -- Découverte automatique des pairs sur le réseau local (broadcast IPv4 /
+    -- multicast IPv6 link-local). Activée par défaut ; désactivable via
+    -- [node] discovery = false.
+    -- Interface du réseau local : distincte de l'interface Yggdrasil
+    -- (`node.if_name`, souvent tun0) — la découverte ne doit surtout pas
+    -- sortir sur le réseau global. Vide = chaîne vide = non renseignée.
+    discovery_if = nil
+    if cfg.node.discovery_if and cfg.node.discovery_if ~= ""
+      discovery_if = tostring(cfg.node.discovery_if)
+    discovery = nil
+    if cfg.node.discovery ~= false
+      discovery = require("lib.discovery").new {
+        node: node
+        loop: loop
+        handle: mux.handles[family]
+        family: family
+        if_name: discovery_if
+        if_index: 0
+        verbose: verbose
+      }
+      node.discovery_handler = (payload, src) ->
+        if payload.t == "discover"
+          return discovery\on_discover payload, src
+        if payload.t == "discover_reply"
+          return discovery\on_discover_reply payload, src
+        false
+      if discovery\start!
+        io.stderr\write "découverte locale active (famille " .. family .. ")\n" if verbose
+        discovery\start_timer cfg.node.discovery_interval or 60
     -- État de publication : `reached` = nœuds atteints par la dernière
     -- publication. Un pair-contact appris par un `ping` entrant ne prouve pas
     -- que notre dernière publication est partie : on s'en sert pour republicier.
@@ -506,7 +535,11 @@ main = ->
       node\tick!
       node\refresh!
       tick_count += 1
-      if #bootstrap_addrs > 0 and node\stats!.contacts < node.k
+      -- Comptage direct des contacts (évite l'appel à stats())
+      contact_count = 0
+      for _, bucket in pairs node.buckets
+        contact_count += #bucket
+      if #bootstrap_addrs > 0 and contact_count < node.k
         node\bootstrap bootstrap_addrs, -> do_publish!
       else if #g.peers > 0 and tick_count % 5 == 0
         node\bootstrap g.peers, ->

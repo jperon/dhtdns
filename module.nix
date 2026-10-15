@@ -16,7 +16,7 @@ let
   # exclusif de cette forme et n'est donc pas écrit.
   multi = cfg.extraGroups != [ ];
   # Une entrée de `[[groups]]`.
-  groupEntry = (g: { zone = g.zone; psk_file = g.pskFile; peers = g.peers; });
+  groupEntry = (g: { zone = g.zone; psk_file = g.pskFile; peers = g.peers; address_family = g.addressFamily; });
   # Forme historique : un seul groupe, décrit par `[group]` + `[dns] zone`.
   # Rien n'est ajouté ni retiré tant qu'aucun groupe supplémentaire n'est
   # déclaré : la config générée reste identique (même chemin de store).
@@ -24,7 +24,7 @@ let
   # premier.
   groupAttrs =
     if multi then
-      { groups = map groupEntry ([ { zone = cfg.zone; pskFile = cfg.pskFile; peers = cfg.peers; } ]
+      { groups = map groupEntry ([ { zone = cfg.zone; pskFile = cfg.pskFile; peers = cfg.peers; addressFamily = "inet6"; } ]
           ++ cfg.extraGroups); }
     else
       { group = { peers = cfg.peers; psk_file = cfg.pskFile; }; };
@@ -40,7 +40,10 @@ let
         port = cfg.port;
         state_dir = "/var/lib/dhtdns";
         id_file = "/var/lib/dhtdns/node.id";
-      };
+        discovery = cfg.discovery;
+        discovery_interval = cfg.discoveryInterval;
+        discovery_if = lib.optionalString (cfg.discoveryInterface != "") cfg.discoveryInterface;
+      } // lib.optionalAttrs (cfg.address4 != "") { address4 = cfg.address4; };
       dns = { listen = cfg.dnsListen; port = cfg.dnsPort; ttl = cfg.ttl; }
         // lib.optionalAttrs (!multi) { zone = cfg.zone; };
       host = { name = cfg.hostName; };
@@ -102,12 +105,30 @@ in {
     ifName = lib.mkOption { type = lib.types.str; default = "tun0"; };
     listen = lib.mkOption { type = lib.types.str; default = "::"; };
     port = lib.mkOption { type = lib.types.port; default = 5354; };
+    # Adresse IPv4 locale d'un groupe `inet` : sans elle, le démon cherche son
+    # adresse par socket connecté vers un pair du groupe, ce qui échoue quand
+    # le groupe n'en a aucun (typiquement un groupe de découverte locale).
+    address4 = lib.mkOption {
+      type = lib.types.str;
+      default = "";
+      description = "Adresse IPv4 locale (quad pointé), utilisée par les groupes address_family = \"inet\".";
+    };
+    discoveryInterface = lib.mkOption {
+      type = lib.types.str;
+      default = "";
+      description = "Interface du réseau local utilisée par la découverte automatique (différente de ifName, souvent tun0/Yggdrasil).";
+    };
     peers = lib.mkOption { type = lib.types.listOf lib.types.str; default = [ ]; };
     extraGroups = lib.mkOption {
       type = lib.types.listOf (lib.types.submodule { options = {
         zone = lib.mkOption { type = lib.types.str; };
         pskFile = lib.mkOption { type = lib.types.str; };
         peers = lib.mkOption { type = lib.types.listOf lib.types.str; default = [ ]; };
+        addressFamily = lib.mkOption {
+          type = lib.types.enum [ "inet6" "inet" ];
+          default = "inet6";
+          description = "Address family for this group: inet6 (default) or inet (IPv4-only network).";
+        };
       }; });
       default = [ ];
       example = lib.literalExpression ''[ { zone = "famille"; pskFile = "/var/lib/dhtdns/psk-famille"; peers = [ "[fd00::42]:5354" ]; } ]'';
@@ -160,6 +181,12 @@ in {
       '';
     };
     openFirewall = lib.mkEnableOption "open dhtdns UDP ports" // { default = false; };
+    discovery = lib.mkEnableOption "automatic LAN peer discovery (IPv4 broadcast / IPv6 link-local multicast)" // { default = true; };
+    discoveryInterval = lib.mkOption {
+      type = lib.types.ints.positive;
+      default = 60;
+      description = "Interval between two discovery broadcasts (seconds).";
+    };
   };
 
   config = lib.mkIf cfg.enable {

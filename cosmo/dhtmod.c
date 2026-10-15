@@ -24,7 +24,9 @@
 #include <lua.h>
 #include <lualib.h>
 #include <netinet/in.h>
+#include <net/if.h>
 #include <poll.h>
+#include <sys/ioctl.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -829,6 +831,12 @@ static int l_sendto(lua_State *L) {
   const char *data = luaL_checklstring(L, 2, &len);
   const char *ip = luaL_checkstring(L, 3);
   int port = (int)luaL_checkinteger(L, 4);
+  /* Portée (scope_id) optionnelle, 5e argument : indispensable pour une
+     adresse link-local multicast (ff02::/16), sinon sendto rend ENOKEY
+     (« Required key not available ») sur Linux. */
+  int scope_id = 0;
+  if (lua_gettop(L) >= 5 && !lua_isnil(L, 5))
+    scope_id = (int)luaL_checkinteger(L, 5);
   int af = socket_family(fd);
   if (af == AF_INET) {
     struct sockaddr_in addr;
@@ -855,6 +863,7 @@ static int l_sendto(lua_State *L) {
   if (!parse_ipv6(ip, &addr.sin6_addr) &&
       !parse_ipv4(ip, &addr.sin6_addr))
     return luaL_error(L, "sendto: invalid address");
+  addr.sin6_scope_id = (uint32_t)scope_id;
   ssize_t n = sendto(fd, data, len, 0, (struct sockaddr *)&addr, sizeof(addr));
   if (n < 0) {
     lua_pushnil(L);
@@ -1117,6 +1126,147 @@ static int l_poly1305(lua_State *L) {
   return 1;
 }
 
+/* ---- multicast / broadcast (découverte locale) ---- */
+
+/* SO_BROADCAST : autorise l'envoi vers 255.255.255.255 (IPv4). */
+static int l_set_broadcast(lua_State *L) {
+  int fd = (int)luaL_checkinteger(L, 1);
+  int on = 1;
+  if (setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &on, sizeof(on)) != 0) {
+    lua_pushnil(L);
+    lua_pushstring(L, strerror(errno));
+    return 2;
+  }
+  lua_pushboolean(L, 1);
+  return 1;
+}
+
+/* IP_ADD_MEMBERSHIP (IPv4) : joint le groupe multicast sur l'interface
+ * donnée (if_index, 0 = défaut). */
+static int l_join_multicast4(lua_State *L) {
+  int fd = (int)luaL_checkinteger(L, 1);
+  const char *group = luaL_checkstring(L, 2);
+  int if_index = (int)luaL_optinteger(L, 3, 0);
+  struct ip_mreq mreq;
+  memset(&mreq, 0, sizeof(mreq));
+  if (inet_pton(AF_INET, group, &mreq.imr_multiaddr) != 1)
+    return luaL_error(L, "join_multicast4: adresse multicast invalide");
+  if (if_index > 0)
+    mreq.imr_interface.s_addr = htonl(if_index);
+  if (setsockopt(fd, IPPROTO_IP, IP_ADD_MEMBERSHIP, &mreq, sizeof(mreq)) != 0) {
+    lua_pushnil(L);
+    lua_pushstring(L, strerror(errno));
+    return 2;
+  }
+  lua_pushboolean(L, 1);
+  return 1;
+}
+
+/* IPV6_JOIN_GROUP (IPv6) : joint le groupe multicast link-local sur
+ * l'interface donnée (if_index). */
+static int l_join_multicast6(lua_State *L) {
+  int fd = (int)luaL_checkinteger(L, 1);
+  const char *group = luaL_checkstring(L, 2);
+  int if_index = (int)luaL_optinteger(L, 3, 0);
+  struct ipv6_mreq mreq;
+  memset(&mreq, 0, sizeof(mreq));
+  if (inet_pton(AF_INET6, group, &mreq.ipv6mr_multiaddr) != 1)
+    return luaL_error(L, "join_multicast6: adresse multicast invalide");
+  mreq.ipv6mr_interface = (unsigned)if_index;
+  if (setsockopt(fd, IPPROTO_IPV6, IPV6_JOIN_GROUP, &mreq, sizeof(mreq)) != 0) {
+    lua_pushnil(L);
+    lua_pushstring(L, strerror(errno));
+    return 2;
+  }
+  lua_pushboolean(L, 1);
+  return 1;
+}
+
+/* IP_MULTICAST_TTL / IPV6_MULTICAST_HOPS : limite la portée du multicast.
+ * 1 = link-local uniquement (jamais routé au-delà du segment). */
+static int l_set_multicast_ttl(lua_State *L) {
+  int fd = (int)luaL_checkinteger(L, 1);
+  int ttl = (int)luaL_checkinteger(L, 2);
+  int af = socket_family(fd);
+  if (af == AF_INET) {
+    if (setsockopt(fd, IPPROTO_IP, IP_MULTICAST_TTL, &ttl, sizeof(ttl)) != 0) {
+      lua_pushnil(L);
+      lua_pushstring(L, strerror(errno));
+      return 2;
+    }
+  } else if (af == AF_INET6) {
+    if (setsockopt(fd, IPPROTO_IPV6, IPV6_MULTICAST_HOPS, &ttl, sizeof(ttl)) != 0) {
+      lua_pushnil(L);
+      lua_pushstring(L, strerror(errno));
+      return 2;
+    }
+  } else {
+    return luaL_error(L, "set_multicast_ttl: famille de socket inconnue");
+  }
+  lua_pushboolean(L, 1);
+  return 1;
+}
+
+/* ---- interface par nom ---- */
+
+/* Numéro d'une interface réseau (0 si introuvable) : portée (scope_id) des
+ * adresses link-local multicast ff02::, qui ne sont pas routables sans elle
+ * (sendto rend ENOKEY, « Required key not available », sans elle sur Linux).
+ * `if_nametoindex` n'existe pas sous Cosmopolitan ; on passe par
+ * ioctl(SIOCGIFINDEX), disponible sur les trois familles de builds
+ * (musl zig cc, glibc, Cosmo). */
+static int l_if_index(lua_State *L) {
+  char name[IFNAMSIZ];
+  const char *requested = luaL_optstring(L, 1, NULL);
+  if (!requested || !*requested) {
+    lua_pushinteger(L, 0);
+    return 1;
+  }
+  strncpy(name, requested, sizeof(name) - 1);
+  name[sizeof(name) - 1] = 0;
+  int probe = socket(AF_INET, SOCK_DGRAM, 0);
+  if (probe < 0) {
+    lua_pushnil(L);
+    lua_pushstring(L, strerror(errno));
+    return 2;
+  }
+  struct ifreq ifr;
+  memset(&ifr, 0, sizeof(ifr));
+  strncpy(ifr.ifr_name, name, IFNAMSIZ - 1);
+  int index = 0;
+  if (ioctl(probe, SIOCGIFINDEX, &ifr) == 0) index = (int)ifr.ifr_ifindex;
+  close(probe);
+  lua_pushinteger(L, (lua_Integer)index);
+  return 1;
+}
+
+/* IP_MULTICAST_IF / IPV6_MULTICAST_IF : force l'interface d'émission
+ * multicast (if_index, 0 = défaut). */
+static int l_set_multicast_if(lua_State *L) {
+  int fd = (int)luaL_checkinteger(L, 1);
+  int if_index = (int)luaL_checkinteger(L, 2);
+  int af = socket_family(fd);
+  if (af == AF_INET) {
+    struct in_addr addr;
+    addr.s_addr = htonl((uint32_t)if_index);
+    if (setsockopt(fd, IPPROTO_IP, IP_MULTICAST_IF, &addr, sizeof(addr)) != 0) {
+      lua_pushnil(L);
+      lua_pushstring(L, strerror(errno));
+      return 2;
+    }
+  } else if (af == AF_INET6) {
+    if (setsockopt(fd, IPPROTO_IPV6, IPV6_MULTICAST_IF, &if_index, sizeof(if_index)) != 0) {
+      lua_pushnil(L);
+      lua_pushstring(L, strerror(errno));
+      return 2;
+    }
+  } else {
+    return luaL_error(L, "set_multicast_if: famille de socket inconnue");
+  }
+  lua_pushboolean(L, 1);
+  return 1;
+}
+
 static const luaL_Reg dhtmod_funcs[] = {
     {"blake2b", l_blake2b},
     {"blake2b_keyed", l_blake2b_keyed},
@@ -1142,6 +1292,12 @@ static const luaL_Reg dhtmod_funcs[] = {
     {"hchacha20", l_hchacha20},
     {"chacha20", l_chacha20},
     {"poly1305", l_poly1305},
+    {"set_broadcast", l_set_broadcast},
+    {"join_multicast4", l_join_multicast4},
+    {"join_multicast6", l_join_multicast6},
+    {"set_multicast_ttl", l_set_multicast_ttl},
+    {"set_multicast_if", l_set_multicast_if},
+    {"if_index", l_if_index},
     {NULL, NULL}};
 
 int luaopen_dhtmod(lua_State *L) {

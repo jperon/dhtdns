@@ -16,6 +16,13 @@ port = 5354
 #                               # celui-ci ne le précise pas.
 # address4 = "192.168.1.5"      # optionnel (inet) ; sinon découverte par
 #                               # socket connecté vers un pair du groupe
+discovery = true                 # découverte automatique des pairs sur le réseau
+                               # local (broadcast IPv4 / multicast IPv6
+                               # link-local). Portée strictement locale :
+                               # TTL=1, groupes ff02::. Désactiver avec
+                               # discovery = false.
+# discovery_interval = 60        # intervalle entre deux envois de découverte
+                               # (secondes, défaut 60)
 
 [group]
 psk_file = "/var/lib/dhtdns/psk"

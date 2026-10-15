@@ -727,3 +727,80 @@ Contraintes :
   résolution locale (deux nœuds sur `::1`) doivent passer.
 - `flake.nix` : `packages.${system}.static` (uniquement si
   `system == "x86_64-linux"`), et `default` est ce binaire statique.
+
+## 22. Découverte locale des pairs
+
+`lib/discovery.moon` permet à un nœud de trouver ses pairs **sur le réseau
+local** sans configuration de `peers`, en IPv4 comme en IPv6 — et uniquement
+sur le réseau local.
+
+### Canal
+
+Le canal de découverte est **le socket DHT lui-même** (celui du multiplexeur,
+`mux.handles[family]`) : pas de port supplémentaire, pas de format nouveau.
+Les trames restent des trames PSK (§6), donc seuls les membres du groupe
+peuvent les déchiffrer. Deux messages sont ajoutés au format interne (§7) :
+
+- `{"t":"discover","id":"<40hex>"}` — émis en diffusion vers le réseau local ;
+- `{"t":"discover_reply","id":"<40hex>","addr":"<endpoint>"}` — réponse
+  unicast à l'émetteur de `discover`.
+
+Le dispatcher de `lib/dht.moon` (`on_payload`) route ces deux types vers
+`node.discovery_handler`, posé par `dhtdns.moon`. Un `discover` non
+authentifié échoue sur le MAC (§7) et est ignoré sans effet de bord.
+
+### Portée strictement locale
+
+- **IPv4** : diffusion `255.255.255.255` sur le port DHT, `SO_BROADCAST` posé
+  une fois par socket. Le noyau ne route jamais une adresse de diffusion
+  limitée au-delà du segment.
+- **IPv6** : groupe multicast **link-local** `ff02::5354`, `IPV6_JOIN_GROUP`,
+  `IPV6_MULTICAST_TTL/HOPS = 1`, et une **portée** (`sin6_scope_id`) égale à
+  l'index de l'interface du réseau local. Sans cette portée, `sendto` rend
+  `ENOKEY` sur Linux ; `dhtmod.if_index("eth0")` (ioctl `SIOCGIFINDEX`,
+  portable musl/glibc/Cosmo) la fournit.
+- Le groupe IPv6 et le groupe IPv4 d'une même configuration utilisent chacun
+  leur socket : la découverte suit la famille du groupe (`address_family`).
+
+### Interface du réseau local
+
+La découverte ne doit JAMAIS sortir sur le réseau global : c'est pourquoi
+l'interface est indépendante de `[node] if_name` (souvent `tun0`, Yggdrasil).
+`[node] discovery_if = "eth0"` désigne l'interface LAN (vide = chaîne vide =
+non renseignée). Un groupe `inet6` dont `discovery_if` ne résout aucune
+interface est **désactivé** (message en `verbose`) au lieu de faire échouer
+`sendto` : mieux vaut pas de découverte IPv6 que le démon tué.
+
+### Pairs découverts, non épinglés
+
+Un pair appris par découverte entre dans la table de routage par
+`add_contact`, **sans** `pinned` : l'épinglage reste réservé aux pairs de la
+configuration (§14), afin que le groupe ne tienne pas debout uniquement grâce
+à la diffusion. Les pairs issus de la découverte sont SAUVEGARDÉS dans
+`peers.json` par le mécanisme existant (contacts non vides) et rejoués au
+bootstrap suivant : le lien survit au redémarrage.
+
+Anti-doublon : un LRU de 256 identifiants vus, par instance de découverte,
+évite de retraiter la même annonce ; un `discover_reply` n'est accepté que si
+l'adresse annoncée EST la source de la trame (anti-usurpation).
+
+### Paramètres
+
+```toml
+[node]
+discovery = true           # découverte locale (défaut : true)
+discovery_interval = 60    # secondes entre deux diffusions
+discovery_if = "eth0"      # interface du réseau local (vide = non renseignée)
+```
+
+`discovery = false` désactive la découverte pour tous les groupes du nœud.
+
+### Options de socket exposées par `dhtmod`
+
+`set_broadcast`, `join_multicast4`, `join_multicast6`, `set_multicast_ttl`,
+`set_multicast_if`, `if_index`, toutes reflétées dans `lib/transport.moon`
+(`loop\enable_broadcast`, `loop\join_multicast4/6`,
+`loop\set_multicast_ttl/if`, `loop.if_index`). Les options multicast sont
+idempotentes **par socket** : plusieurs groupes partageant le handle d'une
+famille ne rejouent pas la jointure (`EADDRINUSE` sinon) — une garde par
+descripteur dans `lib/discovery.moon`.

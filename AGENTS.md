@@ -65,7 +65,7 @@ Règles absolues :
 
 ## Tests
 
-- Garder `busted spec` vert : **223 tests** après toute modification (182
+- Garder `busted spec` vert : **229 tests** après toute modification (182
   historiques + 38 IPv4 : endpoints sans crochets, cadrage SOCKS5 ATYP=1,
   famille par groupe, mux multi-famille, `own_ipv4`, `address4`,
   publication de l'adresse locale). La
@@ -310,7 +310,7 @@ Règles absolues :
 ## Commandes utiles
 
 - `moonc -p` — précompiler un `.moon` vers stdout.
-- `nix develop -c busted spec` — suite de tests Lua 5.5 + dhtmod (223).
+- `nix develop -c busted spec` — suite de tests Lua 5.5 + dhtmod (229).
 - `nix build .#default` — binaire statique musl de l'architecture hôte
   (= `.#static` sur x86_64-linux), Lua 5.5 + dhtmod.
 - `nix build .#cosmo` — APE x86_64 (build pur).

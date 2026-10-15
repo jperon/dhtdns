@@ -7,6 +7,7 @@ response_types =
   nodes: true
   value: true
   stored: true
+  discover_reply: true
 
 valid_id = (id) ->
   type(id) == "string" and #id == 40 and (id\match "^[0-9a-f]+$") ~= nil
@@ -483,6 +484,13 @@ new = (opts) ->
         node\add_contact payload.id, src
       node\finish_transaction payload.n, nil, payload
       return true
+
+    -- Découverte locale : les messages `discover` et `discover_reply` sont
+    -- gérés par le module discovery, pas par le dispatch DHT standard.
+    if payload.t == "discover" or payload.t == "discover_reply"
+      if node.discovery_handler
+        return node.discovery_handler payload, src
+      return false
 
     if valid_id payload.id
       node\add_contact payload.id, src

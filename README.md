@@ -330,6 +330,38 @@ Avec le module NixOS, le groupe principal reste décrit par `zone`, `pskFile` et
 `peers`, et les groupes supplémentaires par `extraGroups` ; la config générée
 prend alors la forme `[[groups]]`.
 
+### Découverte locale des pairs
+
+Un nœud peut trouver ses pairs **sur le réseau local**, sans qu'aucun pair ne
+soit configuré : c'est `discovery`, activé par défaut.
+
+```toml
+[node]
+discovery = true           # découverte locale (défaut : true)
+discovery_interval = 60    # secondes entre deux diffusions
+discovery_if = "eth0"      # interface du réseau local (vide = non renseignée)
+```
+
+Le canal de découverte est le socket DHT lui-même, avec la PSK du groupe :
+seuls les membres du groupe déchiffrent les annonces. La portée reste
+strictement locale :
+
+- **IPv4** : diffusion `255.255.255.255` sur le port DHT (`SO_BROADCAST`),
+  que le noyau ne route pas au-delà du segment ;
+- **IPv6** : groupe multicast link-local `ff02::5354`, TTL/hop-limit 1, avec
+  la portée (`scope_id`) de l'interface LAN.
+
+`discovery_if` désigne l'interface du réseau local, distincte de `if_name`
+(souvent `tun0`/Yggdrasil) : la découverte ne doit pas sortir sur le réseau
+global. Un groupe `inet6` dont l'interface ne résout pas est désactivé
+(message en `-v`), plutôt que de faire échouer le démon.
+
+Les pairs découverts sont ajoutés à la table de routage **sans être
+épinglés** (l'épinglage reste réservé aux pairs configurés) et sont
+sauvegardés dans `peers.json`, donc la liaison survit au redémarrage. Un
+`discover_reply` n'est accepté que si l'adresse annoncée est bien la source
+de la trame.
+
 ### Passerelle SOCKS5 UDP
 
 `node.socks5_udp = "[ipv6]:port"` ou `"ipv4:port"` (validé dans
