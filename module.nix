@@ -58,6 +58,18 @@ let
     }
     // groupAttrs;
   configFile = (pkgs.formats.toml { }).generate "dhtdns-config.toml" configAttrs;
+  # Toutes les zones servies : le groupe principal, puis chaque groupe
+  # supplémentaire. Chacune doit être routée (~zone) vers le résolveur local.
+  dhtdnsZones = [ cfg.zone ] ++ map (g: g.zone) cfg.extraGroups;
+  # Argument de `resolvectl domain` : « ~y ~p » (le ~ marque un domaine de
+  # routage : prioritaire sur les autres, et jamais propagé en recherche).
+  dhtdnsDomainArgs = lib.concatMapStringsSep " " (z: "~${z}") dhtdnsZones;
+  # Argument du serveur pour `resolvectl dns` : crochets si IPv6, pas sinon.
+  dhtdnsDnsServerArg =
+    if lib.hasInfix ":" cfg.dnsListen
+    then "[${cfg.dnsListen}]:${toString cfg.dnsPort}"
+    else "${cfg.dnsListen}:${toString cfg.dnsPort}";
+
   # Seules les clés déclarées SOUS /tmp ont besoin d'être montées dans le
   # /tmp privé du service : une clé correctement rangée dans /var/lib/dhtdns
   # est déjà visible, et aucun bind mount n'est nécessaire. Le bind n'est posé
@@ -313,10 +325,18 @@ in {
         Restart = "on-failure";
         RestartSec = 2;
         ExecStart = [
-          # IPv6 entre crochets : sans elles, `::1:8053` est lu comme une
-          # adresse IPv6 (dernier groupe 0x8053), pas comme un port.
-          "${pkgs.systemd}/bin/resolvectl dns ${cfg.ifName} [${cfg.dnsListen}]:${toString cfg.dnsPort}"
-          "${pkgs.systemd}/bin/resolvectl domain ${cfg.ifName} ~${cfg.zone}"
+          # Serveur : crochets UNIQUEMENT pour une adresse IPv6. Sans elles,
+          # `::1:8053` est lu comme une adresse IPv6 (dernier groupe 0x8053),
+          # pas comme un port ; AVEC elles, `[127.0.0.1]:8053` est refusé.
+          "${pkgs.systemd}/bin/resolvectl dns ${cfg.ifName} ${dhtdnsDnsServerArg}"
+
+          # TOUTES les zones servies, groupe principal compris : le résolveur
+          # local les sert toutes (`resolver.new_multi`, une seule écoute DNS),
+          # une seule paire DNS/domaines suffit. Sans les zones des groupes
+          # supplémentaires — un groupe local, par exemple — leurs noms
+          # (`peron.p`) ne seraient routés nulle part et « ping » répondrait
+          # « Nom ou service inconnu » alors que le service DNS répond bien.
+          "${pkgs.systemd}/bin/resolvectl domain ${cfg.ifName} ${dhtdnsDomainArgs}"
         ];
         ExecStop = "${pkgs.systemd}/bin/resolvectl revert ${cfg.ifName}";
       };
