@@ -21,10 +21,16 @@ describe("net", function()
     assert.is_nil(net.format_ipv4("192.168.1.20"))
   end)
 
+  local function is_quad(text)
+    return type(text) == "string" and text:match("^%d+%.%d+%.%d+%.%d+$") ~= nil
+  end
+
   it("découvre l'adresse IPv4 locale par socket connecté", function()
-    -- Aucun pair : rien à connecter, nil.
-    assert.is_nil(net.own_ipv4({}))
-    assert.is_nil(net.own_ipv4({ "[2001:db8::1]:5354" }))
+    -- Aucun pair exploitable : repli sur la route par défaut. C'est le cas
+    -- d'un groupe découvert automatiquement, qui n'a justement AUCUN pair
+    -- configuré — sans ce repli, son démarrage échouerait.
+    assert.is_true(is_quad(net.own_ipv4({})))
+    assert.is_true(is_quad(net.own_ipv4({ "[2001:db8::1]:5354" })))
     -- Sur loopback, l'adresse source locale pour 127.0.0.1 est 127.0.0.1.
     -- L'adresse est rendue seule (sans port), comme own_ipv6.
     local addr = net.own_ipv4({ "127.0.0.1:5354" })

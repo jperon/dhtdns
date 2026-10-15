@@ -44,6 +44,14 @@ own_ipv4 = (peers) ->
     continue unless endpoint
     addr = endpoint\match "^(%d+%.%d+%.%d+%.%d+):"
     return addr if addr
+  -- Repli : aucun pair configuré — le cas d'un groupe DECOUVERT, dont c'est
+  -- justement le principe. Un socket `inet` connecté vers une adresse publique
+  -- (route par défaut, sur le LAN) révèle alors l'adresse source locale, sans
+  -- envoyer un octet. Un `address4` explicite garde la priorité côté appelant.
+  endpoint = dhtmod.local_addr_for "inet", "1.1.1.1", 53
+  if endpoint
+    addr = endpoint\match "^(%d+%.%d+%.%d+%.%d+):"
+    return addr if addr
   nil
 
 return {
