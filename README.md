@@ -362,6 +362,9 @@ sauvegardés dans `peers.json`, donc la liaison survit au redémarrage. Un
 `discover_reply` n'est accepté que si l'adresse annoncée est bien la source
 de la trame.
 
+Une zone de groupe secondaire se nomme de préférence par une lettre (`y`, `p`) :
+`local` est à éviter, c'est le domaine spécial de mDNS (RFC 6762).
+
 ### Passerelle SOCKS5 UDP
 
 `node.socks5_udp = "[ipv6]:port"` ou `"ipv4:port"` (validé dans
