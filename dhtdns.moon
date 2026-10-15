@@ -28,6 +28,10 @@ config_path = nil
 command = "run"
 name = nil
 wanted_type = 28
+-- Le type demandé compte double : implicite (défaut selon la famille du groupe)
+-- ou explicite (ce que l'utilisateur a tapé, respecté tel quel). Variable de
+-- portée module, comme `wanted_type` : `resolve` doit la lire.
+type_explicit = false
 
 types = { A: 1, PTR: 12, TXT: 16, AAAA: 28, SRV: 33 }
 type_names = { ["1"]: "A", ["12"]: "PTR", ["16"]: "TXT", ["28"]: "AAAA", ["33"]: "SRV" }
@@ -38,6 +42,7 @@ parse_args = (argv = arg) ->
   config_path = nil
   name = nil
   wanted_type = 28
+  type_explicit = false
   verbose = false
   if argv[i] and (argv[i] == "--selftest" or argv[i] == "selftest")
     command = "selftest"
@@ -58,6 +63,7 @@ parse_args = (argv = arg) ->
       i += 1
     else if command == "resolve"
       wanted_type = types[value\upper!] or tonumber(value) or 28
+      type_explicit = true
       i += 1
     else
       i += 1
@@ -176,10 +182,23 @@ pick_group = (cfg, wanted) ->
     return g if #wanted > #zone + 1 and wanted\sub(-#zone - 1) == "." .. zone
   cfg.groups[1]
 
+-- Répertoire d'état d'un groupe : le premier garde `state_dir` (déploiement
+-- mono-groupe d'origine), les suivants sont dans `state_dir/groups/<zone>/`.
+-- Partagé par `start_group` et `resolve`.
+state_dir_for = (cfg, index) ->
+  if index == 1
+    cfg.node.state_dir
+  else
+    cfg.node.state_dir .. "/groups/" .. cfg.groups[index].zone
+
 resolve = ->
   assert config_path, "dhtdns: --config FILE requis"
   cfg = config.load config_path
   g = pick_group cfg, name
+  -- Défaut selon la famille du groupe, sauf si l'utilisateur a donné un type :
+  -- un groupe « inet » ne publie que des A, lui demander un AAAA ne rend rien.
+  unless type_explicit
+    wanted_type = if (g.address_family or "inet6") == "inet" then 1 else 28
   loop = transport.new_loop!
   id = crypto.hex_encode crypto.random_bytes 20
   resolve_family = g.address_family or "inet6"
@@ -210,7 +229,16 @@ resolve = ->
   else
     name
   node\set_configured g.peers
-  node\bootstrap g.peers, ->
+  -- Un groupe découvert automatiquement n'a AUCUN pair configuré : sans les
+  -- contacts sauvegardés par le démon (peers.json), `resolve` ne joindrait
+  -- personne et ne rendrait jamais rien.
+  index = nil
+  for i, gg in ipairs cfg.groups
+    index = i if gg == g
+  index = 1 unless index
+  saved = peers.load state_dir_for(cfg, index) .. "/peers.json"
+  bootstrap_addrs = dht.bootstrap_addrs g.peers, saved
+  node\bootstrap bootstrap_addrs, ->
     node\get records.key(relative), (value) ->
       if value
         print_type value, wanted_type, g.zone

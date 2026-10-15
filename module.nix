@@ -58,10 +58,14 @@ let
     }
     // groupAttrs;
   configFile = (pkgs.formats.toml { }).generate "dhtdns-config.toml" configAttrs;
-  # Fichiers de PSK à rendre visibles au service malgré PrivateTmp :
-  # un groupe local dont la clé est dans /tmp/psk_local doit pouvoir
-  # être lu, alors que PrivateTmp donne au service son propre /tmp.
-  pskPaths = [ cfg.pskFile ] ++ map (g: g.pskFile) cfg.extraGroups;
+  # Seules les clés déclarées SOUS /tmp ont besoin d'être montées dans le
+  # /tmp privé du service : une clé correctement rangée dans /var/lib/dhtdns
+  # est déjà visible, et aucun bind mount n'est nécessaire. Le bind n'est posé
+  # que là où il sert, car systemd exige que la source existe (« Failed to set
+  # up mount namespacing » sur un chemin absent, qui rend le service
+  # indémarrable sans rien expliquer).
+  tmpPskPaths = lib.filter (p: lib.hasPrefix "/tmp/" p)
+    ([ cfg.pskFile ] ++ map (g: g.pskFile) cfg.extraGroups);
 in {
   options.services.dhtdns = {
     enable = lib.mkEnableOption "dhtdns";
@@ -268,7 +272,26 @@ in {
         ProtectSystem = "strict";
         ProtectHome = true;
         PrivateTmp = true;
-        BindPaths = pskPaths;
+        BindPaths = tmpPskPaths;
+        # Contrôle explicite des clés AVANT le démon : sans lui, une clé
+        # manquante se traduit par une erreur de montage ou une boucle de
+        # redémarrage, jamais par un message qui dit laquelle manque.
+        ExecStartPre = pkgs.writeShellScript "dhtdns-check-keys" ''
+          set -eu
+          missing=""
+          for f in ${lib.escapeShellArg cfg.pskFile} ${lib.concatMapStringsSep " " (g: lib.escapeShellArg g.pskFile) cfg.extraGroups}; do
+            if [ ! -s "$f" ]; then
+              missing="$missing $f"
+            fi
+          done
+          if [ -n "$missing" ]; then
+            echo "dhtdns: clé(s) de groupe absente(s) :$missing" >&2
+            echo "dhtdns: une PSK hexadécimale de 32 octets est requise par groupe." >&2
+            echo "dhtdns: installez-la par ex. :" >&2
+            echo "  sudo install -o root -g dhtdns -m 0640 <fichier> <chemin>" >&2
+            exit 1
+          fi
+        '';
       };
     };
 
