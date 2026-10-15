@@ -83,41 +83,47 @@ new = (opts) ->
   api = {}
 
   -- Vrai si la découverte peut réellement émettre (IPv4, ou IPv6 avec
-  -- interface résolue). Faux si le groupe est désactivé.
+  -- interface résolue) : un groupe inet6 sans portée est désactivé.
   api.enabled = -> state.enabled
 
-  -- Joint le groupe multicast et active le broadcast (idempotent) et lit le
-  -- port réellement bindé sur le socket partagé. Les options de socket sont à
-  -- poser UNE fois par handle : plusieurs groupes partagent le socket d'une
-  -- même famille (multiplexeur), et ré-essayer la jointure rend EADDRINUSE.
+  -- Joint le groupe multicast / active le broadcast (UNE fois par handle) et
+  -- lit le port réellement bindé. Les options de socket sont à poser une
+  -- seule fois par handle : plusieurs groupes partagent le socket d'une même
+  -- famille (multiplexeur), et ré-essayer la jointure rendrait EADDRINUSE.
   api.start = =>
     unless state.enabled
-      io.stderr\write "discovery: groupe désactivé (famille " .. family .. ", aucune interface résolue)"
-      io.stderr\write "\n"
+      io.stderr\write "discovery: groupe désactivé (famille " .. family .. ", aucune interface résolue)\n"
       return false
     fd = handle.fd
     local_endpoint = handle.local_addr!
     parsed = transport.parse_addr local_endpoint
     state.port = parsed.port if parsed and parsed.port
-    return if prepared_fds[fd]
-    if family == "inet"
-      ok, err = loop\enable_broadcast handle
-      if verbose
-        io.stderr\write "discovery: SO_BROADCAST " .. tostring(ok) .. " " .. tostring(err) .. "\n"
-      -- Pour IPv4, on utilise le broadcast 255.255.255.255 (portée locale)
-      -- plutôt que le multicast : le broadcast est universel et ne nécessite
-      -- pas d'index d'interface.
-    else
-      ok, err = loop\join_multicast6 handle, DISCOVERY_GROUP6, if_index
-      if verbose
-        io.stderr\write "discovery: join " .. DISCOVERY_GROUP6 .. " " .. tostring(ok) .. " " .. tostring(err) .. "\n"
-      ok, err = loop\set_multicast_ttl handle, 1
-      if verbose
-        io.stderr\write "discovery: ttl=1 " .. tostring(ok) .. " " .. tostring(err) .. "\n"
-      ok, err = loop\set_multicast_if handle, if_index
-      if verbose
-        io.stderr\write "discovery: if=" .. tostring(if_index) .. " " .. tostring(ok) .. " " .. tostring(err) .. "\n"
-    prepared_fds[fd] = true
+    -- Les options de socket (SO_BROADCAST, jointure multicast, TTL) sont à
+    -- poser UNE fois par handle : plusieurs groupes partagent le socket d'une
+    -- même famille (multiplexeur), et ré-essayer la jointure rendrait
+    -- EADDRINUSE. En revanche CHAQUE groupe doit armer son propre timer
+    -- d'émission : sortir ici laisserait le second groupe muet, et personne
+    -- ne découvrirait personne.
+    unless prepared_fds[fd]
+      if family == "inet"
+        ok, err = loop\enable_broadcast handle
+        if verbose
+          io.stderr\write "discovery: SO_BROADCAST " .. tostring(ok) .. " " .. tostring(err) .. "\n"
+        -- Pour IPv4, diffusion 255.255.255.255 (portée locale) : le noyau ne
+        -- route jamais une diffusion au-delà du segment, et elle ne demande
+        -- pas d'index d'interface.
+      else
+        ok, err = loop\join_multicast6 handle, DISCOVERY_GROUP6, if_index
+        if verbose
+          io.stderr\write "discovery: join " .. DISCOVERY_GROUP6 .. " " .. tostring(ok) .. " " .. tostring(err) .. "\n"
+        ok, err = loop\set_multicast_ttl handle, 1
+        if verbose
+          io.stderr\write "discovery: ttl=1 " .. tostring(ok) .. " " .. tostring(err) .. "\n"
+        ok, err = loop\set_multicast_if handle, if_index
+        if verbose
+          io.stderr\write "discovery: if=" .. tostring(if_index) .. " " .. tostring(ok) .. " " .. tostring(err) .. "\n"
+      prepared_fds[fd] = true
+    true
     true
 
   -- Envoie une trame de découverte (broadcast ou multicast).
