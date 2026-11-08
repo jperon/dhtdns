@@ -36,6 +36,9 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+#if defined(__APPLE__)
+#include <ifaddrs.h>
+#endif
 
 /* ------------------------------------------------------------------ */
 /* BLAKE2b (RFC 7693), self-contained                                  */
@@ -544,12 +547,23 @@ static int l_random_bytes(lua_State *L) {
   if (!buf) return luaL_error(L, "oom");
   size_t filled = 0;
   while (filled < (size_t)n) {
+#if defined(__APPLE__)
+    /* macOS: getrandom(2) n'existe pas ; getentropy(2) est limité à 256
+     * octets par appel. */
+    size_t chunk = (size_t)n - filled;
+    if (chunk > 256) chunk = 256;
+    if (getentropy(buf + filled, chunk) == 0) {
+      filled += chunk;
+      continue;
+    }
+#else
     ssize_t r = getrandom(buf + filled, (size_t)n - filled, 0);
     if (r > 0) {
       filled += (size_t)r;
       continue;
     }
     if (r < 0 && errno == EINTR) continue;
+#endif
     /* getrandom n'existe pas avant Linux 3.17 (ENOSYS) : la Kobo Mini
      * tourne en 2.6.35. /dev/urandom est alors la seule source disponible. */
     FILE *f = fopen("/dev/urandom", "rb");
@@ -1231,6 +1245,10 @@ static int l_if_index(lua_State *L) {
     lua_pushinteger(L, 0);
     return 1;
   }
+#if defined(__APPLE__)
+  lua_pushinteger(L, (lua_Integer)if_nametoindex(name));
+  return 1;
+#else
   char sysfs_path[128];
   snprintf(sysfs_path, sizeof(sysfs_path), "/sys/class/net/%s/ifindex", name);
   int probe = open(sysfs_path, O_RDONLY);
@@ -1261,6 +1279,7 @@ static int l_if_index(lua_State *L) {
   close(fd);
   lua_pushinteger(L, (lua_Integer)index);
   return 1;
+#endif
 }
 
 /* IP_MULTICAST_IF / IPV6_MULTICAST_IF : force l'interface d'émission
@@ -1271,7 +1290,23 @@ static int l_set_multicast_if(lua_State *L) {
   int af = socket_family(fd);
   if (af == AF_INET) {
     struct in_addr addr;
+#if defined(__APPLE__)
+    /* macOS attend l'adresse de l'interface (pas l'index comme ip_mreqn). */
+    addr.s_addr = htonl(INADDR_ANY);
+    struct ifaddrs *ifa = NULL;
+    if (if_index > 0 && getifaddrs(&ifa) == 0) {
+      for (struct ifaddrs *p = ifa; p; p = p->ifa_next) {
+        if (p->ifa_addr && p->ifa_addr->sa_family == AF_INET &&
+            (int)if_nametoindex(p->ifa_name) == if_index) {
+          addr = ((struct sockaddr_in *)p->ifa_addr)->sin_addr;
+          break;
+        }
+      }
+      freeifaddrs(ifa);
+    }
+#else
     addr.s_addr = htonl((uint32_t)if_index);
+#endif
     if (setsockopt(fd, IPPROTO_IP, IP_MULTICAST_IF, &addr, sizeof(addr)) != 0) {
       lua_pushnil(L);
       lua_pushstring(L, strerror(errno));

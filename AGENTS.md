@@ -237,6 +237,22 @@ Règles absolues :
   `--selftest` binde et échange bien via `127.0.0.1` ; un groupe
   `address_family = "inet"` ouvre en plus un socket `AF_INET` (IPv4 natif).
 
+## macOS (Darwin)
+
+- Le support macOS de fait tient à **trois corrections `#if defined(__APPLE__)`**
+  dans `cosmo/dhtmod.c`, le code Linux restant identique octet pour octet :
+  `getentropy()` au lieu de `getrandom()` (limite de 256 octets par appel),
+  `if_nametoindex()` pour `l_if_index` (pas de `/sys/class/net/...` ni
+  d'`ioctl(SIOCGIFINDEX)`), et `IP_MULTICAST_IF` IPv4 avec l'adresse de
+  l'interface (pas l'astuce `ip_mreqn` de Linux).
+- `[node] address` y est **obligatoire** : `lib/net.moon` lit `/proc/net/if_inet6`
+  pour `own_ipv6`, absent sur Darwin.
+- La configuration macOS validée utilise `discovery = false` : la découverte
+  locale (broadcast IPv4 / multicast) n'a pas été validée sur Darwin.
+- Build Mach-O hors Nix : `zig cc -target x86_64-macos` (Lua 5.5 des sources
+  `cosmo/third_party/lua`, `cosmo/lua_dhtdns.c`, `cosmo/dhtmod.c`, sources
+  embarquées par `cosmo/embed.lua`), puis `--selftest` 20/20 sur la machine.
+
 ## Module NixOS
 
 - Option `services.dhtdns.variant` : `cosmo` par défaut, `static` = musl.
