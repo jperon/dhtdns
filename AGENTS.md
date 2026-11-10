@@ -65,10 +65,18 @@ Règles absolues :
 
 ## Tests
 
-- Garder `busted spec` vert : **229 tests** après toute modification (182
+- Garder `busted spec` vert : **246 tests** après toute modification (182
   historiques + 38 IPv4 : endpoints sans crochets, cadrage SOCKS5 ATYP=1,
   famille par groupe, mux multi-famille, `own_ipv4`, `address4`,
-  publication de l'adresse locale). La
+  publication de l'adresse locale ; les 3 plus récents couvrent le cache
+  négatif : SERVFAIL de délai à TTL court qui n'empoisonne pas, NXDOMAIN
+  enregistré rétroactivement après un délai, NXDOMAIN authentique toujours
+  mémorisé ; les 4 derniers couvrent l'agrégation PTR : `dht\fetch` qui
+  force une relecture réseau malgré un stockage local vivant (en interrogeant
+  les k plus proches et en fusionnant toutes leurs réponses), fast-path qui
+  force ce fetch pour un `set`, publication en lecture-modification-écriture
+  qui relit le set par find_value et fusionne, et `merge_set` qui garde
+  l'entrée la plus récente au lieu d'une copie ancienne). La
   suite tourne sous **Lua 5.5 + dhtmod** via `nix develop -c busted spec` : le
   devShell fournit `lua5_5.withPackages { busted, moonscript, luafilesystem }`,
   `dhtmod.so` (`packages.<sys>.dhtmod-lua`) est sur `LUA_CPATH`, et
@@ -326,7 +334,7 @@ Règles absolues :
 ## Commandes utiles
 
 - `moonc -p` — précompiler un `.moon` vers stdout.
-- `nix develop -c busted spec` — suite de tests Lua 5.5 + dhtmod (229).
+- `nix develop -c busted spec` — suite de tests Lua 5.5 + dhtmod (246).
 - `nix build .#default` — binaire statique musl de l'architecture hôte
   (= `.#static` sur x86_64-linux), Lua 5.5 + dhtmod.
 - `nix build .#cosmo` — APE x86_64 (build pur).

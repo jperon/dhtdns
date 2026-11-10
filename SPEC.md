@@ -423,8 +423,9 @@ expirées) ; `store\put(key, value)` ; `store\delete(key)` ;
   rebootstrap large (configuration + `peers.json`) si la table compte moins de
   `k` contacts.
 - Persistance : `lib/peers.moon` écrit la table de routage dans
-  `state_dir/peers.json` toutes les 30 s ; une liste vide n'écrase pas une
-  bonne liste.
+  `state_dir/peers.json` toutes les 30 s **si elle a changé** (même garde
+  `dirty` que `store.json` : ajout, retrait, éviction ou expiration) ; une
+  liste vide n'écrase pas une bonne liste.
 - Toute réponse doit être authentifiée (déjà garanti par la trame) et
   provenir de l'adresse du nœud interrogé (transaction id associé).
 - Multiplexeur `dht.new_mux` : **un socket par famille en usage** (une seule

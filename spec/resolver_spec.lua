@@ -141,6 +141,31 @@ describe("resolver", function()
     local response = r:handle(query("_http._tcp.y", 12))
     assert.are.equal(2, count_answers(response))
   end)
+  it("fusionne un set DHT entrant avec les entrées déjà en cache", function()
+    local s2 = store.new(nil)
+    local key = records.key "_http._tcp"
+    local now = os.time()
+    s2.put(key, { kind = "set", name = "_http._tcp", v = 2, entries = {
+      keep = { ts = now, ttl = 300, records = {} },
+      replace = { ts = now, ttl = 300, records = {} }
+    } })
+    local remote = { kind = "set", name = "_http._tcp", v = 2, entries = {
+      new = { ts = now, ttl = 300, records = {} },
+      replace = { ts = now, ttl = 300, records = { { type = 12, ttl = 300, target = "neuf._http._tcp" } } }
+    } }
+    local dht = { get = function(_, _, cb) cb(remote) end }
+    local r2 = resolver.new({ store = s2, dht = dht, zone = "y", ttl = 300 })
+    r2:handle_async(query("_http._tcp.y", 12), function() end)
+    local merged = s2.get(key)
+    local count = 0
+    for _ in pairs(merged.entries) do count = count + 1 end
+    assert.are.equal(3, count)
+    assert.is_not_nil(merged.entries.keep)
+    assert.is_not_nil(merged.entries.new)
+    assert.are.equal("neuf._http._tcp", merged.entries.replace.records[1].target)
+    -- La valeur rendue par le nœud DHT n'est pas modifiée sur place.
+    assert.is_nil(remote.entries.keep)
+  end)
   it("répond BADVERS à une version EDNS inconnue", function()
     local response, rcode = r:handle(edns_query_v1("peron.y", 28))
     assert.are.equal(16, rcode)
@@ -202,20 +227,72 @@ describe("resolver", function()
       string.byte(response, a + 6) * 256 + string.byte(response, a + 7)
     assert.is_true(rttl <= 200 and rttl >= 199, "ttl=" .. tostring(rttl))
   end)
-  it("handle_async interroge le DHT avant le cache", function()
+  it("sert le store frais en fast-path puis rafraîchit le DHT", function()
     put_peron()
     local fresh = { kind = "rrset", name = "peron", v = 2, ts = os.time(), ttl = 300,
       records = { { type = 28, ttl = 300, rdata = "20010db8000000000000000000000009" } } }
-    local dht = { get = function(self, key, cb) cb(fresh) end }
+    local refreshed = nil
+    local dht = { get = function(self, key, cb) refreshed = key; cb(fresh) end }
     local r2 = resolver.new({ store = s, dht = dht, zone = "y", ttl = 300 })
+    local response, rcode
+    r2:handle_async(query("peron.y", 28), function(rep, rc) response, rcode = rep, rc end)
+    -- Le store frais répond immédiatement (valeur d'origine), sans attendre le DHT.
+    assert.are.equal(0, rcode)
+    assert.are.equal("20010db8000000000000000000000001", crypto.hex_encode(response:sub(-16)))
+    -- Le rafraîchissement DHT a bien été lancé en tâche de fond et a mis à jour le store.
+    assert.are.equal(records.key "peron", refreshed)
+    assert.are.equal("20010db8000000000000000000000009", s.get(records.key "peron").records[1].rdata)
+  end)
+  it("force un fetch DHT pour un set servi en fast-path", function()
+    local s2 = store.new(nil)
+    local key = records.key "_http._tcp"
+    local now = os.time()
+    s2.put(key, { kind = "set", name = "_http._tcp", v = 2, entries = {
+      local_entry = { ts = now, ttl = 300, records = { { type = 12, ttl = 300, target = "peron._http._tcp" } } },
+    } })
+    local fetched, got_key, got = 0, nil, 0
+    local dht = {
+      get = function(self, k, cb) got = got + 1 end,
+      fetch = function(self, k, cb)
+        fetched = fetched + 1
+        got_key = k
+        cb({ kind = "set", name = "_http._tcp", v = 2, entries = {
+          remote_entry = { ts = now, ttl = 300, records = { { type = 12, ttl = 300, target = "autre._http._tcp" } } },
+        } })
+      end,
+    }
+    local r2 = resolver.new({ store = s2, dht = dht, zone = "y", ttl = 300 })
     local response
-    r2:handle_async(query("peron.y", 28), function(rep) response = rep end)
-    assert.are.equal("20010db8000000000000000000000009", crypto.hex_encode(response:sub(-16)))
+    r2:handle_async(query("_http._tcp.y", 12), function(rep) response = rep end)
+    assert.is_not_nil(response)
+    assert.are.equal(1, fetched)
+    assert.are.equal(key, got_key)
+    assert.are.equal(0, got)
+    -- L'entrée distante a été fusionnée dans le store.
+    local merged = s2.get(key)
+    assert.is_not_nil(merged.entries.local_entry)
+    assert.is_not_nil(merged.entries.remote_entry)
+    -- Deuxième requête immédiate : le throttle ttl/4 évite un second fetch.
+    r2:handle_async(query("_http._tcp.y", 12), function() end)
+    assert.are.equal(1, fetched)
   end)
   it("handle_async retombe sur le cache si le DHT ne répond pas", function()
     put_peron()
+    -- Le store ne rend sa valeur qu'à partir du second appel : le fast-path voie
+    -- nil, le lookup DHT ne trouve rien, le repli retrouve la valeur arrivée entre-temps.
+    local underlying = s
+    local calls = 0
+    local delayed = {
+      get = function(key)
+        calls = calls + 1
+        if calls > 1 then return underlying.get(key) end
+        return nil
+      end,
+      put = function(key, value) underlying.put(key, value) end,
+      subscribe = function() end,
+    }
     local dht = { get = function(self, key, cb) cb(nil) end }
-    local r2 = resolver.new({ store = s, dht = dht, zone = "y", ttl = 300 })
+    local r2 = resolver.new({ store = delayed, dht = dht, zone = "y", ttl = 300 })
     local response
     r2:handle_async(query("peron.y", 28), function(rep) response = rep end)
     assert.are.equal("20010db8000000000000000000000001", crypto.hex_encode(response:sub(-16)))
@@ -253,17 +330,130 @@ describe("resolver", function()
   end)
   it("handle_async replie sur le store au délai global", function()
     put_peron()
+    -- Valeur indisponible au fast-path, puis publiée avant l'échéance du timer.
+    local underlying = s
+    local available = false
+    local delayed = {
+      get = function(key) if available then return underlying.get(key) end return nil end,
+      put = function(key, value) underlying.put(key, value) end,
+      subscribe = function() end,
+    }
     local fired, cancelled = nil, false
     local loop = {}
     function loop:add_timer(t, fn) fired = fn return "timer" end
     function loop:cancel_timer() cancelled = true end
     local dht = { get = function(self, key, cb) end }
-    local r2 = resolver.new({ store = s, dht = dht, loop = loop, zone = "y", ttl = 300 })
+    local r2 = resolver.new({ store = delayed, dht = dht, loop = loop, zone = "y", ttl = 300 })
     local response, rcode
     r2:handle_async(query("peron.y", 28), function(rep, rc) response, rcode = rep, rc end)
+    assert.is_nil(response)
+    available = true
     fired()
     assert.are.equal("20010db8000000000000000000000001", crypto.hex_encode(response:sub(-16)))
     assert.are.equal(0, string.byte(response, 4) % 16)
+  end)
+  it("mémorise un NXDOMAIN et ne relance pas le DHT", function()
+    local lookups = 0
+    local dht = { get = function(self, key, cb) lookups = lookups + 1; cb(nil) end }
+    local r2 = resolver.new({ store = store.new(nil), dht = dht, zone = "y", ttl = 300 })
+    local rc1, rc2
+    r2:handle_async(query("absent.y", 28), function(_, rc) rc1 = rc end)
+    r2:handle_async(query("absent.y", 28), function(_, rc) rc2 = rc end)
+    assert.are.equal(3, rc1)
+    assert.are.equal(3, rc2)
+    assert.are.equal(1, lookups)
+  end)
+  it("invalide le cache négatif quand une valeur est publiée", function()
+    local lookups = 0
+    local dht = { get = function(self, key, cb) lookups = lookups + 1; cb(nil) end }
+    local s2 = store.new(nil)
+    local r2 = resolver.new({ store = s2, dht = dht, zone = "y", ttl = 300 })
+    r2:handle_async(query("absent.y", 28), function() end)
+    assert.are.equal(1, lookups)
+    -- `put` (publication locale) invalide l'entrée négative ; on la supprime
+    -- ensuite pour être sûr que seule l'invalidation explique le nouveau lookup.
+    s2.put(records.key "absent", { kind = "rrset", name = "absent", v = 2, ts = os.time(), ttl = 300, records = {} })
+    s2.delete(records.key "absent")
+    r2:handle_async(query("absent.y", 28), function() end)
+    assert.are.equal(2, lookups)
+  end)
+  it("mémorise le SERVFAIL du délai global", function()
+    local fired = nil
+    local lookups = 0
+    local loop = {}
+    function loop:add_timer(t, fn) fired = fn return "timer" end
+    function loop:cancel_timer() end
+    local dht = { get = function(self, key, cb) lookups = lookups + 1 end }
+    local r2 = resolver.new({ store = store.new(nil), dht = dht, loop = loop, zone = "y", ttl = 300 })
+    local rc1, rc2
+    r2:handle_async(query("lent.y", 28), function(_, rc) rc1 = rc end)
+    fired()
+    r2:handle_async(query("lent.y", 28), function(_, rc) rc2 = rc end)
+    assert.are.equal(2, rc1)
+    assert.are.equal(2, rc2)
+    assert.are.equal(1, lookups)
+  end)
+  it("n'empoisonne pas le cache par un SERVFAIL de délai (TTL court distinct)", function()
+    local fired = nil
+    local lookups = 0
+    local loop = {}
+    function loop:add_timer(t, fn) fired = fn return "timer" end
+    function loop:cancel_timer() end
+    local dht = { get = function(self, key, cb) lookups = lookups + 1 end }
+    -- `servfail_ttl = 0` : le SERVFAIL de délai n'est pas mémorisé du tout, la
+    -- requête suivante relance donc le DHT (et se coalesce sur le lookup en vol).
+    local r2 = resolver.new({ store = store.new(nil), dht = dht, loop = loop, zone = "y", ttl = 300, servfail_ttl = 0 })
+    local rc1
+    r2:handle_async(query("lent.y", 28), function(_, rc) rc1 = rc end)
+    fired()
+    r2:handle_async(query("lent.y", 28), function() end)
+    assert.are.equal(2, rc1)
+    -- Aucune entrée négative : la seconde requête repart en lookup (pas de
+    -- SERVFAIL instantané servi depuis le cache).
+    assert.are.equal(2, lookups)
+  end)
+  it("enregistre rétroactivement le NXDOMAIN après un SERVFAIL de délai", function()
+    local fired = nil
+    local lookups = 0
+    local late_cb, cancel_calls = nil, 0
+    local loop = {}
+    function loop:add_timer(t, fn) fired = fn return "timer" end
+    function loop:cancel_timer() end
+    local dht = { get = function(self, key, cb)
+      lookups = lookups + 1
+      late_cb = cb
+      return function() cancel_calls = cancel_calls + 1 end
+    end }
+    local r2 = resolver.new({ store = store.new(nil), dht = dht, loop = loop, zone = "y", ttl = 300 })
+    local deliveries, rc1, rc3 = 0, nil, nil
+    r2:handle_async(query("absent.y", 28), function(_, rc) deliveries = deliveries + 1 rc1 = rc end)
+    fired()
+    assert.are.equal(2, rc1)
+    assert.are.equal(1, deliveries)
+    -- Le désabonnement du lookup en vol ne doit pas être demandé au délai :
+    -- c'est le callback tardif qui corrige le cache.
+    assert.are.equal(0, cancel_calls)
+    assert.is_not_nil(late_cb)
+    late_cb(nil)
+    -- La requête déjà livrée n'est pas rappelée (pas de double réponse).
+    assert.are.equal(1, deliveries)
+    -- Les requêtes suivantes voient NXDOMAIN, sans nouveau lookup.
+    r2:handle_async(query("absent.y", 28), function(_, rc) rc3 = rc end)
+    assert.are.equal(3, rc3)
+    assert.are.equal(1, lookups)
+  end)
+  it("garde le NXDOMAIN mémorisé d'un vrai lookup sans valeur", function()
+    local lookups = 0
+    local dht = { get = function(self, key, cb) lookups = lookups + 1; cb(nil) end }
+    local r2 = resolver.new({ store = store.new(nil), dht = dht, zone = "y", ttl = 300 })
+    local rc1, rc2, rc3
+    r2:handle_async(query("absent.y", 28), function(_, rc) rc1 = rc end)
+    r2:handle_async(query("absent.y", 28), function(_, rc) rc2 = rc end)
+    r2:handle_async(query("absent.y", 28), function(_, rc) rc3 = rc end)
+    assert.are.equal(3, rc1)
+    assert.are.equal(3, rc2)
+    assert.are.equal(3, rc3)
+    assert.are.equal(1, lookups)
   end)
   it("handle_async annule le délai quand le DHT répond d'abord", function()
     local fired, cancelled = nil, false

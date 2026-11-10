@@ -114,11 +114,48 @@ publish = (node, store_obj, cfg, id, state, local_address, local_address4) ->
     ts: os.time!
   }
   state.reached = 0 if state
-  for key, value in pairs values
-    store_obj.put key, value
-    node\put key, value, (count) ->
+  put_value = (item_key, item) ->
+    node\put item_key, item, (count) ->
       state.reached = math.max state.reached, count if state
-      io.stderr\write "publication " .. key .. " (" .. tostring(count) .. ")\n" if verbose
+      io.stderr\write "publication " .. item_key .. " (" .. tostring(count) .. ")\n" if verbose
+  now = os.time!
+  for key, value in pairs values
+    item_key = key
+    item = value
+    -- Un `set` (PTR/SRV de service, `_services._dns-sd._udp`) agrège une
+    -- entrée par nœud. Le store local peut déjà porter des entrées apprises
+    -- par un lookup DHT, et le stockage du nœud peut en porter d'autres : les
+    -- écraser par notre seule entrée ferait tomber la réponse DNS-SD à 1
+    -- enregistrement à chaque republication, jusqu'au prochain
+    -- rafraîchissement. On fusionne donc (expiration comprise) avant de
+    -- publier, et la valeur fusionnée part aussi vers les pairs.
+    if item.kind == "set"
+      existing = store_obj.get item_key if store_obj
+      merged = records.merge_set existing, item, now
+      held = node.storage[item_key] if node.storage
+      if held and held.kind == "set"
+        merged = records.merge_set { entries: merged }, held, now
+      item.entries = merged
+    store_obj.put item_key, item if store_obj
+    -- Publication en lecture-modification-écriture (SPEC.md §8) : un `set`
+    -- est relu par find_value avant d'être republié. Sans ce lookup réseau,
+    -- `dht\get` rend le stockage local vivant (notre propre entrée, fraîche
+    -- à chaque cycle) et l'agrégat ne réapprend jamais les entrées des
+    -- autres nœuds ; il décroît alors par expiration jusqu'à 1. Le callback
+    -- refusionne le set distant avec la valeur locale et republie l'agrégat.
+    if item.kind == "set" and node.fetch
+      put_value item_key, item
+      node\fetch item_key, (remote) ->
+        current = store_obj.get item_key if store_obj
+        reread = os.time!
+        merged = records.merge_set current, item, reread
+        if remote and remote.kind == "set"
+          merged = records.merge_set { entries: merged }, remote, reread
+        item.entries = merged
+        store_obj.put item_key, item if store_obj
+        put_value item_key, item
+    else
+      put_value item_key, item
   values
 
 -- En v2, PTR et SRV ne portent plus de rdata : le nom cible est stocké
@@ -534,7 +571,11 @@ main = ->
       publish node, store_obj, cfg, id, publish_state, local_address, local_address4
     node\set_configured g.peers
     peers_path = state_dir .. "/peers.json"
-    saved = peers.load peers_path
+    -- Même garde `dirty` que store.json : `save_state` ne réécrit peers.json
+    -- que lorsque la table de routage a réellement changé depuis le dernier
+    -- chargement ou la dernière sauvegarde.
+    peers_file = peers.new peers_path
+    saved = peers_file.load!
     bootstrap_addrs = dht.bootstrap_addrs g.peers, saved
     do_publish!
     r = resolver.new dht: node, store: store_obj, zone: g.zone, ttl: cfg.dns.ttl, loop: loop
@@ -584,7 +625,8 @@ main = ->
       store_obj.save!
       contacts = node\contacts!
       if #contacts > 0
-        ok, err = pcall peers.save, peers_path, contacts
+        peers_file.update contacts
+        ok, err = pcall peers_file.save
         io.stderr\write "dhtdns: peers.json non sauvegardé : " .. tostring(err) .. "\n" unless ok
       loop\add_timer 30, save_state
     loop\add_timer 30, save_state

@@ -36,6 +36,17 @@ mkdir_p = (path) ->
 new = (path) ->
   values = {}
   loaded = false
+  -- `dirty` : vrai dès qu'un `put` ou un `delete` a modifié l'entrepôt depuis
+  -- la dernière sauvegarde. Sans lui, le timer de dhtdns réécrivait
+  -- store.json toutes les 30 s même sans changement.
+  dirty = false
+  -- Abonnés avertis de toute mutation : le résolveur y branche l'invalidation
+  -- de son cache négatif (publication locale comprise).
+  listeners = {}
+
+  notify = (key) ->
+    for _, listener in ipairs listeners
+      listener key
 
   purge_all = ->
     now = os.time!
@@ -52,10 +63,14 @@ new = (path) ->
 
   put = (key, value) ->
     values[key] = value
+    dirty = true
+    notify key
     value
 
   delete = (key) ->
+    dirty = true if values[key] ~= nil
     values[key] = nil
+    notify key
 
   all = ->
     purge_all!
@@ -66,6 +81,10 @@ new = (path) ->
 
   save = ->
     return true unless path
+    return true unless dirty
+    -- Purger AVANT l'encodage : les entrées expirées ne doivent ni gonfler le
+    -- JSON ni allonger le temps passé dans `json.encode`.
+    purge_all!
     encoded = json.encode values
     return true unless encoded
     parent = path\match "^(.*)/[^/]*$"
@@ -80,6 +99,7 @@ new = (path) ->
     renamed, rename_error = os.rename tmp_path, path
     assert renamed, "impossible de renommer " .. tmp_path .. ": " .. tostring(rename_error)
     loaded = true
+    dirty = false
     true
 
   load = ->
@@ -97,6 +117,9 @@ new = (path) ->
     purge_all!
     true
 
+  subscribe = (listener) ->
+    listeners[#listeners + 1] = listener if type(listener) == "function"
+
   {
     :get
     :put
@@ -104,6 +127,7 @@ new = (path) ->
     :all
     :save
     :load
+    :subscribe
   }
 
 { :new }

@@ -49,4 +49,42 @@ describe("peers", function()
     assert.are.same({ { id = id("03"), addr = "[::3]:3" } }, peers.load(path))
     os.remove(path)
   end)
+
+  it("ne réécrit pas peers.json sans mutation", function()
+    local path = os.tmpname()
+    os.remove(path)
+    local contacts = { { id = id("01"), addr = "[::1]:1" } }
+    assert.is_true(peers.save(path, contacts))
+    local state = peers.new(path)
+    assert.are.same(contacts, state.load())
+    local marker = "marqueur-externe"
+    write_file(path, marker)
+    -- Chargement initial sans changement : ni update ni save ne réécrivent.
+    assert.is_true(state.save())
+    assert.are.equal(marker, read_file(path))
+    os.remove(path)
+  end)
+
+  it("écrit après une mutation réelle, puis plus tant que rien ne change", function()
+    local path = os.tmpname()
+    os.remove(path)
+    local state = peers.new(path)
+    state.load()
+    local first = { { id = id("02"), addr = "[::2]:2" }, { id = id("01"), addr = "[::1]:1" } }
+    state.update(first)
+    assert.is_true(state.dirty())
+    assert.is_true(state.save())
+    local saved = read_file(path)
+    -- Même contenu, ordre différent : aucune mutation, aucune réécriture.
+    state.update({ { id = id("01"), addr = "[::1]:1" }, { id = id("02"), addr = "[::2]:2" } })
+    assert.is_false(state.dirty())
+    assert.is_true(state.save())
+    assert.are.equal(saved, read_file(path))
+    -- Retrait d'un contact : mutation réelle, écriture.
+    state.update({ { id = id("01"), addr = "[::1]:1" } })
+    assert.is_true(state.dirty())
+    assert.is_true(state.save())
+    assert.are.same({ { id = id("01"), addr = "[::1]:1" } }, peers.load(path))
+    os.remove(path)
+  end)
 end)

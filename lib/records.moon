@@ -144,7 +144,14 @@ merge_set = (old, new, now) ->
     entries = source.entries or {}
     for id, entry in pairs entries
       if entry.ts + entry.ttl >= now
-        result[id] = entry
+        -- Pour un même identifiant (même nœud), garder l'entrée la PLUS
+        -- RÉCENTE, pas la dernière rencontrée. Une copie ancienne relue dans
+        -- la DHT écrasait sinon l'entrée fraîche publiée localement (ou par
+        -- un pair) : l'agrégat PTR se dégradait entrée par entrée jusqu'à
+        -- expirer, d'où l'oscillation puis la chute à 1 enregistrement.
+        current = result[id]
+        if not current or (entry.ts or 0) >= (current.ts or 0)
+          result[id] = entry
   result
 
 { :key, :FORMAT_VERSION, :encode_aaaa, :encode_a, :encode_txt, :build, :merge_set }

@@ -77,7 +77,17 @@ closest_contacts = (contacts, key_hex, count) ->
   for _, contact in ipairs contacts
     if valid_id contact.id
       ordered[#ordered + 1] = contact
-  table.sort ordered, (x, y) -> distance(target, x.id) < distance(target, y.id)
+  -- Mémoïse la distance par identifiant : le tri comparait deux fois chaque
+  -- paire (`distance` est un XOR sur 20 octets) et chaque comparaison
+  -- recalculait donc les mêmes valeurs.
+  distances = {}
+  distance_of = (contact) ->
+    cached = distances[contact.id]
+    unless cached
+      cached = distance target, contact.id
+      distances[contact.id] = cached
+    cached
+  table.sort ordered, (x, y) -> distance_of(x) < distance_of(y)
   result = {}
   for i = 1, math.min(count, #ordered)
     result[i] = { id: ordered[i].id, addr: ordered[i].addr }
@@ -136,6 +146,10 @@ new = (opts) ->
     buckets: {}
     storage: {}
     transactions: {}
+    -- Lookups `get` en vol, par clé : les demandes suivantes s'y abonnent au
+    -- lieu de relancer un lookup réseau. Vidé à la livraison comme au délai
+    -- global de `lookup` (10 s).
+    pending_get: {}
     next_tx: 0
     closed: false
     configured: {}
@@ -445,19 +459,106 @@ new = (opts) ->
           if remaining == 0
             cb stored
 
+  -- Lookup réseau d'une clé (find_value itératif), coalescé par clé : les
+  -- demandes suivantes s'abonnent au lookup en vol au lieu d'en relancer un.
+  -- Rend un désabonnement : le timer de 2 s du résolveur peut retirer son
+  -- attente sans interrompre le lookup des autres abonnés. La table reste
+  -- en place tant que le lookup est en vol, et le délai global de 10 s la vide.
+  start_lookup = (key, cb) ->
+    cancel = ->
+      waiters = node.pending_get[key]
+      return unless waiters
+      for i, waiter in ipairs waiters
+        if waiter == cb
+          table.remove waiters, i
+          break
+    waiters = node.pending_get[key]
+    if waiters
+      waiters[#waiters + 1] = cb
+      return cancel
+    waiters = { cb }
+    node.pending_get[key] = waiters
+    node\lookup key, true, (value) ->
+      -- Nettoyage AVANT d'appeler les abonnés : un callback qui relance
+      -- `node\get` sur la même clé doit repartir d'un lookup neuf.
+      node.pending_get[key] = nil
+      if value == nil
+        for waiter in *waiters
+          waiter nil
+      else
+        accepted = accept_value node.storage[key], value, os.time!
+        node.storage[key] = accepted if accepted ~= nil
+        result = accepted or value
+        for waiter in *waiters
+          waiter result
+    cancel
+
   node.get = (key, cb) =>
     local_value = node.storage[key]
     if local_value ~= nil and not value_expired(local_value, os.time!)
       cb local_value
       return
     node.storage[key] = nil if local_value ~= nil
-    node\lookup key, true, (value) ->
-      if value == nil
-        cb nil
-      else
-        accepted = accept_value node.storage[key], value, os.time!
-        node.storage[key] = accepted if accepted ~= nil
-        cb accepted or value
+    start_lookup key, cb
+
+  -- `fetch` : lecture réseau forcée d'un `set`. `get` rend son stockage local
+  -- tant que la valeur est vivante, donc il ne réapprend jamais les entrées
+  -- des autres nœuds. La publication d'un `set` est une
+  -- lecture-modification-écriture (SPEC.md §8) : elle doit relire l'agrégat
+  -- par find_value avant de fusionner. Un lookup itératif rend la PREMIÈRE
+  -- valeur trouvée, qui peut être une copie partielle ou ancienne ; on
+  -- interroge donc les k plus proches et on fusionne TOUTES leurs réponses,
+  -- l'entrée la plus récente l'emportant (records.merge_set). Si le réseau ne
+  -- rend rien, on retombe sur la valeur locale encore vivante.
+  fetch_all = (key, cb) ->
+    contacts = node\closest key\sub(1, 40), node.k
+    merged = nil
+    remaining = #contacts
+    finished = false
+    timer = nil
+    finish = ->
+      return if finished
+      finished = true
+      node.loop\cancel_timer timer if timer
+      cb merged
+    if remaining == 0
+      cb nil
+      return
+    timer = node.loop\add_timer 10, -> finish!
+    for contact in *contacts
+      node\find_value contact.addr, key, (response) ->
+        if response and response.value ~= nil and not value_expired(response.value, os.time!)
+          merged = accept_value merged, response.value, os.time!
+        remaining -= 1
+        finish! if remaining == 0
+    true
+
+  node.fetch = (key, cb) =>
+    -- Rend un désabonnement, comme `start_lookup`.
+    cancel = ->
+      waiters = node.pending_get[key]
+      return unless waiters
+      for i, waiter in ipairs waiters
+        if waiter == cb
+          table.remove waiters, i
+          break
+    waiters = node.pending_get[key]
+    if waiters
+      waiters[#waiters + 1] = cb
+      return cancel
+    waiters = { cb }
+    node.pending_get[key] = waiters
+    fetch_all key, (value) ->
+      node.pending_get[key] = nil
+      held = node.storage[key]
+      held = nil if held ~= nil and value_expired(held, os.time!)
+      accepted = held
+      if value ~= nil
+        accepted = accept_value held, value, os.time!
+      node.storage[key] = accepted if accepted ~= nil
+      for waiter in *waiters
+        waiter accepted
+    cancel
 
   -- Ouverture seule : rend le payload, ou nil et la raison. Sans effet de bord
   -- en cas d'échec (le nonce n'est mémorisé qu'après vérification du MAC), ce

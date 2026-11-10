@@ -7,12 +7,81 @@ u16 = (n) -> string.char math.floor(n / 256) % 256, n % 256
 new = (opts) ->
   zone = opts.zone or "y"
   ttl = opts.ttl or 300
+  -- Cache négatif à TTL court : un nom absent refaisait un lookup DHT complet
+  -- à chaque requête (2 s de latence serveur). On mémorise le RCODE d'échec
+  -- pendant `negative_ttl` secondes (10 s par défaut : assez pour absorber
+  -- une rafale de requêtes, assez court pour qu'une publication arrive
+  -- vite). `negative_max` borne la table (LRU simple, 256 clés).
+  negative_ttl = opts.negative_ttl or 10
+  -- Un SERVFAIL de délai (2 s) ne prouve pas l'absence du nom : c'est une
+  -- indisponibilité transitoire. On ne le mémorise que très brièvement
+  -- (`servfail_ttl`, 2 s) pour couper une rafale de clients identiques ; un
+  -- lookup qui aboutit ensuite sans valeur écrase cette trace par un
+  -- NXDOMAIN de `negative_ttl`. `0` désactive cette mémorisation.
+  servfail_ttl = opts.servfail_ttl or 2
+  negative_max = opts.negative_max or 256
   -- `-` est un quantiseur paresseux en motif Lua : une zone comme `ma-zone`
   -- doit être échappée, sinon `%.ma-zone$` ne correspond jamais.
   zone_pattern = "%." .. (zone\gsub("%-", "%%-")) .. "$"
   r = {}
   r.zone = zone
-  cache = (key, value) -> opts.store.put(key, value) if opts.store and value
+  negative = {}
+  negative_order = {}
+  -- Horodatage du dernier lookup réseau forcé par clé (`dht\fetch`), pour ne
+  -- pas refaire un find_value à chaque requête DNS sur un `set`.
+  refreshed = {}
+  set_refresh = math.max 30, ttl / 4
+  negative_drop = (key) ->
+    entry = negative[key]
+    return unless entry
+    negative[key] = nil
+    for i, other in ipairs negative_order
+      if other == key
+        table.remove negative_order, i
+        break
+  negative_touch = (key) ->
+    for i, other in ipairs negative_order
+      if other == key
+        table.remove negative_order, i
+        break
+    negative_order[#negative_order + 1] = key
+  negative_put = (key, rcode, ttl) ->
+    ttl = negative_ttl if ttl == nil
+    return if ttl <= 0
+    negative_drop key
+    negative[key] = { rcode: rcode, expires: os.time! + ttl }
+    negative_order[#negative_order + 1] = key
+    while #negative_order > negative_max
+      oldest = table.remove negative_order, 1
+      negative[oldest] = nil
+  negative_get = (key) ->
+    entry = negative[key]
+    return nil unless entry
+    if entry.expires <= os.time!
+      negative_drop key
+      return nil
+    negative_touch key
+    entry.rcode
+  cache = (key, value) ->
+    if opts.store and value
+      -- Un `set` (PTR/SRV de service) agrège une entrée par nœud. Une réponse
+      -- DHT peut venir d'un réplica au set incomplet : l'écraser ferait
+      -- osciller la liste des PTR d'une requête à l'autre. On fusionne donc
+      -- avec les entrées déjà en cache (expiration comprise), sans modifier
+      -- la valeur détenue par le nœud DHT.
+      existing = opts.store.get key
+      if existing and existing.kind == "set" and value.kind == "set"
+        copy = {}
+        for field, field_value in pairs value
+          copy[field] = field_value
+        copy.entries = records.merge_set existing, value, os.time!
+        value = copy
+      opts.store.put key, value
+      negative_drop key
+  -- Toute mutation de l'entrepôt (publication locale comprise) invalide le
+  -- cache négatif de cette clé.
+  if opts.store and opts.store.subscribe
+    opts.store.subscribe (key) -> negative_drop key
   -- Format v2 : la zone est un choix local. Le nom demandé est ramené à sa
   -- partie relative (SPEC.md §15) ; c'est cette forme qui sert de clé DHT et
   -- qui est stockée dans les valeurs. Le nom de réponse est au contraire
@@ -72,9 +141,10 @@ new = (opts) ->
   resolve = (relative, value, query, now) ->
     return dns.build_response(query, {}, 3), 3 unless value
     found = extract relative, value, query.questions[1].type, now
-    return dns.build_response query, {}, 0 if #found == 0
-    dns.build_response query, found, 0
+    return dns.build_response(query, {}, 0), 0 if #found == 0
+    dns.build_response(query, found, 0), 0
   r.cache = cache
+  r.invalidate = (key) -> negative_drop key
   r.handle_async = (data, cb) =>
     query, err = dns.parse_query data
     return cb nil, err if err or not query or not query.questions[1]
@@ -90,9 +160,39 @@ new = (opts) ->
     return cb(dns.build_response(query, {}, 3), 3) unless relative
     key = records.key relative
     if opts.dht
-      -- Fraîcheur : le DHT d'abord. `dht\get` sert son stockage local quand la
-      -- valeur est encore vivante, sinon il fait un lookup réseau ; le store
-      -- persistant n'est qu'un repli (il peut dater).
+      -- Fast-path store frais : si le store persistant porte encore une valeur
+      -- valide (ts + ttl), on répond tout de suite, puis on rafraîchit en
+      -- tâche de fond via le DHT sans bloquer le client. Auparavant le DHT
+      -- passait toujours en premier et le store ne servait qu'après 2 s,
+      -- même pour une valeur fraîche.
+      cached = opts.store.get key if opts.store
+      if cached
+        response, rcode = resolve relative, cached, query, os.time!
+        cb response, rcode
+        -- Un `set` (PTR/SRV) ne doit pas se figer sur la valeur locale :
+        -- `dht\get` rend son stockage local tant qu'il est vivant, donc ne
+        -- réapprend jamais les entrées publiées par les autres nœuds, et la
+        -- republication suivante repart de ce set incomplet. On force donc un
+        -- find_value (`dht\fetch`) pour un set, au plus une fois par quart de
+        -- TTL pour ne pas transformer chaque requête en lookup réseau. À
+        -- défaut de `fetch`, on garde l'ancien rafraîchissement best-effort.
+        if cached.kind == "set" and opts.dht.fetch
+          now = os.time!
+          if not refreshed[key] or refreshed[key] + set_refresh <= now
+            refreshed[key] = now
+            opts.dht\fetch key, (remote) -> cache key, remote if remote
+        else
+          opts.dht\get key, (remote) -> cache key, remote if remote
+        return
+      -- Négatif mémorisé : NXDOMAIN ou SERVFAIL récent, sans nouvelle
+      -- interrogation réseau.
+      negative_rcode = negative_get key if opts.store
+      if negative_rcode
+        return cb dns.build_response(query, {}, negative_rcode), negative_rcode
+      -- Fraîcheur : à défaut de store frais, le DHT d'abord. `dht\get` sert
+      -- son stockage local quand la valeur est encore vivante, sinon il fait
+      -- un lookup réseau (coalescé si un lookup est déjà en vol) ; le store
+      -- persistant reste un repli pour une valeur arrivée entre-temps.
       -- Délai global : le lookup DHT peut durer bien plus longtemps que le
       -- délai des clients (timer 10 s dans dht.moon, requêtes 2 s x 2
       -- essais). On rend la main au client au bout de `opts.timeout` secondes
@@ -103,10 +203,14 @@ new = (opts) ->
       loop = opts.loop
       timer = nil
       settled = false
+      cancel_lookup = nil
       deliver = (response, rcode) ->
         return if settled
         settled = true
         loop\cancel_timer timer if loop and timer
+        if cancel_lookup
+          cancel_lookup!
+          cancel_lookup = nil
         cb response, rcode
       if loop
         timer = loop\add_timer opts.timeout or 2, ->
@@ -116,8 +220,15 @@ new = (opts) ->
             response, rcode = resolve relative, fallback, query, os.time!
             deliver response, rcode
           else
+            negative_put key, 2, servfail_ttl
+            -- On garde l'abonnement au lookup en vol (pas de `cancel_lookup`)
+            -- pour que son issue tardive corrige le cache négatif : la requête
+            -- courante reste en SERVFAIL, les suivantes verront NXDOMAIN.
+            -- L'abonnement reste borné par le délai global de 10 s de
+            -- `dht.get`, qui vide `pending_get`.
+            cancel_lookup = nil
             deliver dns.build_response(query, {}, 2), 2
-      return opts.dht\get key, (remote) ->
+      cancel_lookup = opts.dht\get key, (remote) ->
         if remote
           cache key, remote
           response, rcode = resolve relative, remote, query, os.time!
@@ -129,7 +240,12 @@ new = (opts) ->
             response, rcode = resolve relative, cached, query, os.time!
             deliver response, rcode
             return
+        -- Issue authentique du lookup : absence du nom. On écrit le
+        -- NXDOMAIN même si un SERVFAIL de délai a déjà été livré au client
+        -- (on ne rattrape pas cette requête, mais les suivantes verront 3).
+        negative_put key, 3
         deliver dns.build_response(query, {}, 3), 3
+      return
     value = opts.store.get(key) if opts.store
     if value
       response, rcode = resolve relative, value, query, os.time!

@@ -104,6 +104,89 @@ describe("CLI dhtdns : publication de l'adresse locale du groupe", function()
     assert.are.equal(28, rrset.records[1].type)
     assert.are.equal(rrset, put[records.key "peron"])
   end)
+
+  it("fusionne les PTR agrégés au lieu de les écraser à la republication", function()
+    local path = os.tmpname()
+    local store_obj = store.new(path)
+    local ptr_key = records.key "_dhtdns._udp"
+    local foreign_id = crypto.hex_encode(crypto.random_bytes(20))
+    local foreign = records.build({
+      host = "alice",
+      origin = foreign_id,
+      ttl = 300,
+      services = { { name = "_dhtdns._udp", port = 5354, instance = "alice", target = "alice", txt = { v = "1", id = foreign_id } } },
+      ts = os.time(),
+    })
+    store_obj.put(ptr_key, foreign[ptr_key])
+    local put = {}
+    local node = { put = function(_, key, value) put[key] = value end }
+    local cfg = {
+      node = { port = 5354 },
+      host = { name = "peron" },
+      dns = { ttl = 300 },
+      services = {},
+      hosts = {},
+    }
+    local id = crypto.hex_encode(crypto.random_bytes(20))
+    cli.publish(node, store_obj, cfg, id, nil, "200:1:db8::1", nil)
+    local merged = store_obj.get(ptr_key)
+    assert.are.equal(2, (function() local n = 0; for _ in pairs(merged.entries) do n = n + 1 end; return n end)())
+    assert.are.equal(2, (function() local n = 0; for _ in pairs(put[ptr_key].entries) do n = n + 1 end; return n end)())
+    os.remove(path)
+  end)
+
+  it("relit le set par find_value avant de republier (lecture-modification-écriture)", function()
+    local path = os.tmpname()
+    local store_obj = store.new(path)
+    local ptr_key = records.key "_dhtdns._udp"
+    local function foreign_set(host)
+      local other_id = crypto.hex_encode(crypto.random_bytes(20))
+      local values = records.build({
+        host = host,
+        origin = other_id,
+        ttl = 300,
+        services = { { name = "_dhtdns._udp", port = 5354, instance = host, target = host, txt = { v = "1", id = other_id } } },
+        ts = os.time(),
+      })
+      return values[ptr_key]
+    end
+    store_obj.put(ptr_key, foreign_set "alice")
+    local remote = foreign_set "bob"
+    local fetched = 0
+    local saw_ptr = false
+    local put = {}
+    local node = {
+      put = function(_, key, value) put[key] = value end,
+      fetch = function(_, key, cb)
+        fetched = fetched + 1
+        if key == ptr_key then
+          saw_ptr = true
+          cb(remote)
+        end
+      end,
+    }
+    local cfg = {
+      node = { port = 5354 },
+      host = { name = "peron" },
+      dns = { ttl = 300 },
+      services = {},
+      hosts = {},
+    }
+    local id = crypto.hex_encode(crypto.random_bytes(20))
+    cli.publish(node, store_obj, cfg, id, nil, "200:1:db8::1", nil)
+    -- Deux `set` sont publiés : `_dhtdns._udp` et `_services._dns-sd._udp`.
+    assert.are.equal(2, fetched)
+    assert.is_true(saw_ptr)
+    local function count(value)
+      local n = 0
+      for _ in pairs(value.entries) do n = n + 1 end
+      return n
+    end
+    -- alice (locale) + bob (relu par find_value) + peron (la nôtre).
+    assert.are.equal(3, count(store_obj.get(ptr_key)))
+    assert.are.equal(3, count(put[ptr_key]))
+    os.remove(path)
+  end)
 end)
 
 describe("CLI dhtdns : selftest sur un noyau sans IPv6", function()

@@ -10,6 +10,24 @@ valid_id = (id) ->
 valid_addr = (addr) ->
   type(addr) == "string" and addr ~= ""
 
+-- Liste canonique : triée par identifiant puis adresse, pour qu'une table de
+-- routage inchangée produise toujours la même empreinte (l'ordre des buckets
+-- n'est pas stable d'un tick à l'autre).
+normalize = (contacts) ->
+  list = {}
+  for _, contact in ipairs(contacts or {})
+    continue unless type(contact) == "table"
+    continue unless (valid_id contact.id) and (valid_addr contact.addr)
+    list[#list + 1] = { id: contact.id, addr: contact.addr }
+  table.sort list, (a, b) ->
+    if a.id == b.id
+      return a.addr < b.addr
+    a.id < b.id
+  list
+
+fingerprint = (list) ->
+  json.encode list
+
 load = (path) ->
   contacts = {}
   return contacts unless path and path ~= ""
@@ -22,19 +40,9 @@ load = (path) ->
   return contacts if decode_error or type(decoded) ~= "table"
   entries = decoded.contacts
   return contacts unless type(entries) == "table"
-  for _, entry in ipairs entries
-    continue unless type(entry) == "table"
-    continue unless (valid_id entry.id) and (valid_addr entry.addr)
-    contacts[#contacts + 1] = { id: entry.id, addr: entry.addr }
-  contacts
+  normalize entries
 
-save = (path, contacts) ->
-  return false unless path and path ~= ""
-  list = {}
-  for _, contact in ipairs(contacts or {})
-    continue unless type(contact) == "table"
-    continue unless (valid_id contact.id) and (valid_addr contact.addr)
-    list[#list + 1] = { id: contact.id, addr: contact.addr }
+write = (path, list) ->
   encoded = json.encode { v: 1, contacts: list }
   return false unless encoded
   tmp_path = path .. ".tmp"
@@ -47,7 +55,49 @@ save = (path, contacts) ->
   return false unless renamed
   true
 
+save = (path, contacts) ->
+  return false unless path and path ~= ""
+  write path, normalize contacts
+
+-- État persistant : même garde `dirty` que `lib/store.moon`, pour que le tick
+-- de dhtdns n'écrive plus peers.json toutes les 30 s quand la table de
+-- routage n'a pas bougé. `update` compare l'empreinte de la liste à la
+-- dernière sauvegarde ; seules les mutations réelles (ajout, retrait,
+-- éviction, expiration, chargement initial différent) marquent l'état sale.
+new = (path) ->
+  last = nil
+  loaded = false
+  dirty = false
+  pending = nil
+  state = {}
+  state.load = ->
+    contacts = load path
+    last = fingerprint contacts
+    loaded = true
+    dirty = false
+    pending = nil
+    contacts
+  state.update = (contacts) ->
+    list = normalize contacts
+    sig = fingerprint list
+    dirty = (not loaded) or sig ~= last
+    pending = list if dirty
+    state
+  state.dirty = -> dirty
+  state.save = ->
+    return true unless path and path ~= ""
+    return true unless dirty
+    list = pending or {}
+    return false unless write path, list
+    last = fingerprint list
+    loaded = true
+    dirty = false
+    pending = nil
+    true
+  state
+
 {
   :load
   :save
+  :new
 }

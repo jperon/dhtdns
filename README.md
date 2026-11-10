@@ -468,8 +468,9 @@ Le démon :
   régulier ;
 - conserve un magasin local (`state_dir/store.json`), sauvegardé
   périodiquement, avec expiration selon `ttl` ;
-- conserve sa table de routage dans `state_dir/peers.json` : elle est ainsi
-  réutilisée d'un démarrage à l'autre ;
+- conserve sa table de routage dans `state_dir/peers.json`, réécrite
+  seulement lorsqu'elle change : elle est ainsi réutilisée d'un démarrage à
+  l'autre ;
 - répond aux requêtes DNS sur `[dns] listen` et `[dns] port` ;
 - s'annonce lui-même sous `_dhtdns._udp` (nom d'hôte en instance) ;
 - contacte les `peers` de la configuration au démarrage, puis les recontacte

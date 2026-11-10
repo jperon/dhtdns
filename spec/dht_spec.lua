@@ -157,6 +157,86 @@ describe("dht", function()
     assert.are.same(value, got)
   end)
 
+  it("coalesce les get concurrents d'une même clé et nettoie la table", function()
+    local loop = transport.new_loop()
+    local node = dht.new { loop = loop, session = wire.new_session(string.rep("z", 32)), id = id("a0"), bind_ip = "::1", bind_port = 0 }
+    local lookups = 0
+    local complete = nil
+    node.lookup = function(_, key, value_request, cb)
+      lookups = lookups + 1
+      complete = cb
+    end
+    local key = crypto.hex_encode(crypto.blake2b "coalesce")
+    local got = {}
+    node:get(key, function(result) got[1] = result end)
+    node:get(key, function(result) got[2] = result end)
+    assert.are.equal(1, lookups)
+    local value = { kind = "rrset", name = "coalesce.y", ts = os.time(), ttl = 300 }
+    complete(value)
+    assert.are.same(value, got[1])
+    assert.are.same(value, got[2])
+    assert.is_nil(node.pending_get[key])
+    -- Un lookup qui rend nil (délai global de 10 s) vide aussi la table.
+    local key2 = crypto.hex_encode(crypto.blake2b "timeout")
+    node:get(key2, function(result) got[3] = result end)
+    node:get(key2, function(result) got[4] = result end)
+    assert.are.equal(2, lookups)
+    complete(nil)
+    assert.is_nil(got[3])
+    assert.is_nil(got[4])
+    assert.is_nil(node.pending_get[key2])
+    loop:stop()
+  end)
+
+  it("fetch interroge tous les plus proches et fusionne les sets", function()
+    local loop = transport.new_loop()
+    local node = dht.new { loop = loop, session = wire.new_session(string.rep("f", 32)), id = id("a0"), bind_ip = "::1", bind_port = 0 }
+    local key = crypto.hex_encode(crypto.blake2b "fetch")
+    local now = os.time()
+    node.storage[key] = { kind = "set", name = "_http._tcp", entries = {
+      local_entry = { records = {}, ts = now, ttl = 300 },
+    } }
+    local asked = {}
+    node.closest = function(_, target, count)
+      return { { id = id("b0"), addr = "b" }, { id = id("c0"), addr = "c" } }
+    end
+    node.find_value = function(_, addr, k, handler)
+      asked[#asked + 1] = { addr = addr, handler = handler }
+    end
+    local got
+    node:get(key, function(result) got = result end)
+    assert.are.equal(0, #asked)
+    assert.is_not_nil(got.entries.local_entry)
+    -- Un set local vivant ne doit pas empêcher la relecture réseau.
+    local fetched
+    node:fetch(key, function(result) fetched = result end)
+    assert.are.equal(2, #asked)
+    -- b porte une copie ANCIENNE de notre entrée : elle ne l'écrase pas.
+    asked[1].handler({ t = "value", value = { kind = "set", name = "_http._tcp", entries = {
+      local_entry = { records = {}, ts = now - 200, ttl = 300 },
+      remote_b = { records = {}, ts = now, ttl = 300 },
+    } } })
+    asked[2].handler({ t = "value", value = { kind = "set", name = "_http._tcp", entries = {
+      local_entry = { records = {}, ts = now, ttl = 300 },
+      remote_c = { records = {}, ts = now, ttl = 300 },
+    } } })
+    assert.is_not_nil(fetched.entries.local_entry)
+    assert.is_not_nil(fetched.entries.remote_b)
+    assert.is_not_nil(fetched.entries.remote_c)
+    assert.are.equal(now, fetched.entries.local_entry.ts)
+    assert.is_nil(node.pending_get[key])
+    -- Réseau muet : fetch retombe sur la valeur locale encore vivante.
+    asked = {}
+    local got2
+    node:fetch(key, function(result) got2 = result end)
+    assert.are.equal(2, #asked)
+    asked[1].handler(nil)
+    asked[2].handler(nil)
+    assert.is_not_nil(got2.entries.local_entry)
+    assert.is_not_nil(got2.entries.remote_c)
+    loop:stop()
+  end)
+
   it("détecte l'expiration selon le kind", function()
     local now = 1000
     assert.is_true(dht.value_expired("chaine", now))

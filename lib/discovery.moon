@@ -167,20 +167,34 @@ new = (opts) ->
     return false unless valid_discovery_addr src
     return false unless valid_id payload.id
     return false if payload.id == node.id
-    -- Anti-doublon LRU
-    return false if state.seen[payload.id]
-    state.seen[payload.id] = true
-    state.seen_order[#state.seen_order + 1] = payload.id
-    state.seen_count += 1
-    if state.seen_count > state.max_seen
-      oldest = table.remove state.seen_order, 1
-      state.seen[oldest] = nil
-      state.seen_count -= 1
+    -- Anti-doublon : on n'ignore que si le pair est déjà dans la table de
+    -- routage. S'il en a été retiré (échecs répétés, eviction du bucket), on
+    -- le réaccepte pour lui permettre de réintégrer le groupe après une
+    -- absence — sinon un pair local revenu d'inactivité resterait bloqué par
+    -- le `seen` permanent.
+    already_present = false
+    for index = 0, 160
+      for _, contact in ipairs (node.buckets[index] or {})
+        if contact.id == payload.id
+          already_present = true
+          break
+      break if already_present
+    return false if already_present and state.seen[payload.id]
+    -- Anti-doublon LRU (memoire des annonces déjà traitées).
+    unless state.seen[payload.id]
+      state.seen[payload.id] = true
+      state.seen_order[#state.seen_order + 1] = payload.id
+      state.seen_count += 1
+      if state.seen_count > state.max_seen
+        oldest = table.remove state.seen_order, 1
+        state.seen[oldest] = nil
+        state.seen_count -= 1
     -- Ajoute le pair à la table de routage (sans épinglage)
-    node\add_contact payload.id, src
-    -- Répond pour que l'expéditeur nous ajoute aussi
+    added = node\add_contact payload.id, src
+    -- Répond pour que l'expéditeur nous ajoute aussi (même si le bucket était
+    -- plein : le pair a été traité, pas dupliqué).
     api\send_reply src
-    true
+    added
 
   -- Traite une réponse de découverte (unicast).
   api.on_discover_reply = (payload, src) =>
@@ -189,17 +203,25 @@ new = (opts) ->
     return false if payload.id == node.id
     -- Vérifie que l'adresse annoncée correspond à la source (anti-usurpation)
     return false unless payload.addr == src
-    return false if state.seen[payload.id]
-    state.seen[payload.id] = true
-    state.seen_order[#state.seen_order + 1] = payload.id
-    state.seen_count += 1
-    if state.seen_count > state.max_seen
-      oldest = table.remove state.seen_order, 1
-      state.seen[oldest] = nil
-      state.seen_count -= 1
+    already_present = false
+    for index = 0, 160
+      for _, contact in ipairs (node.buckets[index] or {})
+        if contact.id == payload.id
+          already_present = true
+          break
+      break if already_present
+    return false if already_present and state.seen[payload.id]
+    unless state.seen[payload.id]
+      state.seen[payload.id] = true
+      state.seen_order[#state.seen_order + 1] = payload.id
+      state.seen_count += 1
+      if state.seen_count > state.max_seen
+        oldest = table.remove state.seen_order, 1
+        state.seen[oldest] = nil
+        state.seen_count -= 1
     -- Ajoute le pair à la table de routage (sans épinglage)
-    node\add_contact payload.id, src
-    true
+    added = node\add_contact payload.id, src
+    added
 
   -- Démarre le job périodique d'envoi (toutes les `interval` secondes).
   -- `loop.add_timer` n'est pas récursif : on réarme explicitement.

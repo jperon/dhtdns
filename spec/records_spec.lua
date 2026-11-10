@@ -191,4 +191,18 @@ describe("records", function()
     assert.is_not_nil(merged.b)
     assert.is_nil(records.merge_set(set("a", 1, 5), set("b", 10, 20), 20).a)
   end)
+  it("garde l'entrée la plus récente d'un set, jamais une copie ancienne", function()
+    local now = os.time()
+    local function set(ts, target)
+      return { entries = { noeud = { ts = ts, ttl = 300, records = { { type = 12, ttl = 300, target = target } } } } }
+    end
+    -- `new` porte une copie ANCIENNE du même nœud (ts plus petit) : elle ne
+    -- doit pas écraser l'entrée fraîche de `old`.
+    local merged = records.merge_set(set(now, "frais"), set(now - 250, "vieux"), now)
+    assert.are.equal("frais", merged.noeud.records[1].target)
+    assert.are.equal(now, merged.noeud.ts)
+    -- Dans l'autre sens, une entrée plus récente remplace bien l'ancienne.
+    local merged2 = records.merge_set(set(now - 250, "vieux"), set(now, "frais"), now)
+    assert.are.equal("frais", merged2.noeud.records[1].target)
+  end)
 end)
