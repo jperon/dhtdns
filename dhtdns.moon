@@ -228,6 +228,22 @@ state_dir_for = (cfg, index) ->
   else
     cfg.node.state_dir .. "/groups/" .. cfg.groups[index].zone
 
+-- Adresses locales d'un groupe, selon sa famille : `address`/`address4` pour
+-- le nom principal, rendues séparément (address, address4). Une valeur
+-- explicite non vide de la config l'emporte ; sinon on découvre (socket
+-- connecté vers un pair du groupe pour IPv4, /proc/net/if_inet6 pour IPv6).
+-- La chaîne vide est traitée comme absente : `lib/config.moon` l'accepte
+-- comme « non renseignée » (l.153 pour address4), mais elle est truthy en Lua.
+local_addresses = (cfg, g) ->
+  family = g.address_family or "inet6"
+  if family == "inet"
+    explicit = cfg.node.address4
+    address4 = if explicit and explicit ~= "" then explicit else net.own_ipv4(g.peers)
+    return nil, address4
+  explicit = cfg.node.address
+  address = if explicit and explicit ~= "" then explicit else net.own_ipv6(cfg.node.if_name)
+  return address, nil
+
 resolve = ->
   assert config_path, "dhtdns: --config FILE requis"
   cfg = config.load config_path
@@ -517,13 +533,10 @@ main = ->
     -- socket connecté : `getsockname` révèle l'adresse source locale, sans
     -- envoyer un octet).
     family = g.address_family or "inet6"
-    local_address = nil
-    local_address4 = nil
+    local_address, local_address4 = local_addresses cfg, g
     if family == "inet"
-      local_address4 = cfg.node.address4 or net.own_ipv4(g.peers)
       assert local_address4, "dhtdns: adresse IPv4 locale introuvable (config node.address4 ou peers joignables)"
     else
-      local_address = cfg.node.address or net.own_ipv6(cfg.node.if_name)
       assert local_address, "dhtdns: adresse locale introuvable sur " .. tostring(cfg.node.if_name)
     -- Table explicite : sans accolades, `family`/`socks5_udp` se rattachent
     -- à l'appel `wire.new_session` et le nœud retombe sur la famille par
@@ -604,6 +617,22 @@ main = ->
       node\tick!
       node\refresh!
       tick_count += 1
+      -- Adresse locale découverte : elle peut changer sans redémarrage (bail
+      -- DHCP, interface), alors que la valeur de la config, elle, ne change
+      -- pas. On la recalcule donc à chaque tick et, si elle a changé, on met à
+      -- jour les variables lues par `do_publish` (closure) et on republie
+      -- tout de suite : l'ancienne adresse disparaît au lieu d'être republiée
+      -- éternellement avec un `ts` neuf. Une découverte qui rend nil (pas de
+      -- pair joignable) ne doit rien changer.
+      explicit = if family == "inet" then cfg.node.address4 else cfg.node.address
+      unless explicit and explicit ~= ""
+        new_address, new_address4 = local_addresses cfg, g
+        old = if family == "inet" then local_address4 else local_address
+        new = if family == "inet" then new_address4 else new_address
+        if new and new ~= old
+          local_address, local_address4 = new_address, new_address4
+          io.stderr\write "adresse locale changée : " .. tostring(old) .. " -> " .. new .. "\n"
+          do_publish!
       -- Comptage direct des contacts (évite l'appel à stats())
       contact_count = 0
       for _, bucket in pairs node.buckets
@@ -651,4 +680,4 @@ main = ->
   loop\run!
 
 main! if is_main
-{ :main, :parse_args, :load_id, :pick_group, :publish, :selftest, :show_record }
+{ :main, :parse_args, :load_id, :pick_group, :publish, :selftest, :show_record, :local_addresses }

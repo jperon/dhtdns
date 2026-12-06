@@ -276,6 +276,29 @@ describe("resolver", function()
     r2:handle_async(query("_http._tcp.y", 12), function() end)
     assert.are.equal(1, fetched)
   end)
+  it("force un fetch DHT pour un rrset servi en fast-path", function()
+    -- Un nœud qui change d'IP republic un rrset plus récent, mais `dht\get`
+    -- rend le stockage local tant qu'il est vivant : sans fetch, le résolveur
+    -- gardait l'ancienne adresse jusqu'à expiration du TTL.
+    put_peron()
+    local key = records.key "peron"
+    local fetched, got = 0, 0
+    local newer = { kind = "rrset", name = "peron", v = 2, ts = os.time(), ttl = 300,
+      records = { { type = 28, ttl = 300, rdata = "20010db8000000000000000000000009" } } }
+    local dht = {
+      get = function(self, k, cb) got = got + 1 end,
+      fetch = function(self, k, cb) fetched = fetched + 1; cb(newer) end,
+    }
+    local r2 = resolver.new({ store = s, dht = dht, zone = "y", ttl = 300 })
+    r2:handle_async(query("peron.y", 28), function() end)
+    assert.are.equal(1, fetched)
+    assert.are.equal(0, got)
+    -- La valeur plus récente a remplacé le cache.
+    assert.are.equal("20010db8000000000000000000000009", s.get(key).records[1].rdata)
+    -- Deuxième requête immédiate : le throttle ttl/4 évite un second fetch.
+    r2:handle_async(query("peron.y", 28), function() end)
+    assert.are.equal(1, fetched)
+  end)
   it("handle_async retombe sur le cache si le DHT ne répond pas", function()
     put_peron()
     -- Le store ne rend sa valeur qu'à partir du second appel : le fast-path voie

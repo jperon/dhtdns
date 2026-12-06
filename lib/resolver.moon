@@ -169,14 +169,18 @@ new = (opts) ->
       if cached
         response, rcode = resolve relative, cached, query, os.time!
         cb response, rcode
-        -- Un `set` (PTR/SRV) ne doit pas se figer sur la valeur locale :
+        -- Une valeur en cache ne doit pas se figer sur la valeur locale :
         -- `dht\get` rend son stockage local tant qu'il est vivant, donc ne
-        -- réapprend jamais les entrées publiées par les autres nœuds, et la
-        -- republication suivante repart de ce set incomplet. On force donc un
-        -- find_value (`dht\fetch`) pour un set, au plus une fois par quart de
-        -- TTL pour ne pas transformer chaque requête en lookup réseau. À
-        -- défaut de `fetch`, on garde l'ancien rafraîchissement best-effort.
-        if cached.kind == "set" and opts.dht.fetch
+        -- réapprend jamais ce que les autres nœuds ont publié depuis. Pour un
+        -- `set` (PTR/SRV), la republication suivante repartirait du set
+        -- incomplet ; pour un `rrset` (adresse d'un nœud qui a changé d'IP), le
+        -- résolveur garderait l'ancienne adresse jusqu'à expiration du TTL. On
+        -- force donc un find_value (`dht\fetch`) pour toute valeur en cache,
+        -- au plus une fois par quart de TTL pour ne pas transformer chaque
+        -- requête en lookup réseau. `fetch` fusionne les sets et retient le
+        -- rrset le plus récent (lib/dht.moon, `accept_value`). À défaut de
+        -- `fetch`, on garde l'ancien rafraîchissement best-effort.
+        if opts.dht.fetch
           now = os.time!
           if not refreshed[key] or refreshed[key] + set_refresh <= now
             refreshed[key] = now

@@ -229,3 +229,46 @@ describe("CLI dhtdns : rendu des enregistrements par resolve", function()
     assert.are.equal("2001:db8::1", line)
   end)
 end)
+
+describe("CLI dhtdns : adresses locales du groupe", function()
+  local cli = require "dhtdns"
+  local net = require "lib.net"
+  local saved_ipv4, saved_ipv6
+
+  before_each(function()
+    saved_ipv4, saved_ipv6 = net.own_ipv4, net.own_ipv6
+  end)
+  after_each(function()
+    net.own_ipv4, net.own_ipv6 = saved_ipv4, saved_ipv6
+  end)
+
+  it("découvre l'IPv4 quand address4 vaut la chaîne vide", function()
+    -- `""` est truthy en Lua : sans traitement explicite, `config.node.address4 or
+    -- net.own_ipv4(...)` ne découvrait jamais (lib/config.moon l.153 accepte "").
+    local calls, seen_peers = 0, nil
+    local peers = { "10.0.0.1:5354" }
+    net.own_ipv4 = function(list)
+      calls = calls + 1
+      seen_peers = list
+      return "10.0.0.5"
+    end
+    local address, address4 = cli.local_addresses({ node = { address4 = "" } },
+      { address_family = "inet", peers = peers })
+    assert.is_nil(address)
+    assert.are.equal("10.0.0.5", address4)
+    assert.are.equal(1, calls)
+    assert.are.same(peers, seen_peers)
+  end)
+
+  it("garde address4 explicite prioritaire sur la découverte", function()
+    local calls = 0
+    net.own_ipv4 = function()
+      calls = calls + 1
+      return "10.0.0.5"
+    end
+    local _, address4 = cli.local_addresses({ node = { address4 = "192.168.1.20" } },
+      { address_family = "inet", peers = {} })
+    assert.are.equal("192.168.1.20", address4)
+    assert.are.equal(0, calls)
+  end)
+end)
