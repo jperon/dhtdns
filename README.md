@@ -540,3 +540,9 @@ est volontairement minimal. Le service ne fournit ni réplication ni signature
 DNSSEC. Le mécanisme anti-rejeu est conservé en mémoire (LRU de 4096 nonces),
 donc il est perdu au redémarrage. La configuration et les ports doivent être
 cohérents avec les règles de pare-feu et l'interface Yggdrasil choisis.
+
+## Licence
+
+MIT (voir `LICENSE`). Le code tiers embarqué est aussi sous MIT :
+Lua 5.5 (`cosmo/third_party/lua/`) et tinytoml
+(`lib/tinytoml.LICENSE`).
